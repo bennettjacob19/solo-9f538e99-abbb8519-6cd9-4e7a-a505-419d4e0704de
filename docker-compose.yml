@@ -1,0 +1,66 @@
+# PTPv2 双步透明时钟演练台
+# 启动: docker compose up --build
+# 文档: http://localhost:8000/docs   仪表盘: http://localhost:8000/
+#
+# 可选:
+#   docker compose --profile drill run --rm drill     # 容器内跑完整场景核验(含外部 UDP 客户端)
+#   docker compose --profile test run --rm test       # 跑单元/引擎测试
+
+services:
+  ptp-tc:
+    build: .
+    container_name: ptp-tc-drill
+    restart: unless-stopped
+    ports:
+      - "8000:8000"          # FastAPI / /docs / 仪表盘
+      - "3190:3190/udp"      # PTP 入站(外部 GM/演练脚本可发 Sync/Follow_Up)
+      - "3301:3301/udp"      # A 路下游观测口(容器内引擎默认自发自收; 也可供外部抓包/采集)
+      - "3302:3302/udp"      # B 路下游观测口
+    environment:
+      HTTP_HOST: "0.0.0.0"
+      HTTP_PORT: "8000"
+      INGRESS_BIND: "0.0.0.0"
+      INGRESS_PORT: "3190"
+      # API 注入器在同一容器内, 经回环打进入站口(真实 UDP 栈)
+      INGRESS_TARGET_HOST: "127.0.0.1"
+      PATH_A_LABEL: "A路(机房交换机端口1)"
+      PATH_B_LABEL: "B路(机房交换机端口2)"
+      PATH_A_TARGET_HOST: "127.0.0.1"
+      PATH_A_TARGET_PORT: "3301"
+      PATH_B_TARGET_HOST: "127.0.0.1"
+      PATH_B_TARGET_PORT: "3302"
+      SINK_A_PORT: "3301"
+      SINK_B_PORT: "3302"
+      PAIR_TIMEOUT_S: "2.0"
+      PAIR_TIMEOUT_ACTION: "drop"   # drop | forward-raw
+      EVENT_LOG_PATH: "/app/data/events.jsonl"
+    volumes:
+      - ./data:/app/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 8s
+
+  drill:
+    build: .
+    profiles: ["drill"]
+    container_name: ptp-drill-runner
+    depends_on:
+      ptp-tc:
+        condition: service_healthy
+    environment:
+      BASE_URL: "http://ptp-tc:8000"
+      UDP_HOST: "ptp-tc"
+      UDP_PORT: "3190"
+      REPORT_PATH: "/app/data/verify-report.json"
+    volumes:
+      - ./data:/app/data
+    command: ["python", "scripts/run_scenarios.py"]
+
+  test:
+    build: .
+    profiles: ["test"]
+    container_name: ptp-unit-tests
+    command: ["python", "-m", "unittest", "discover", "-s", "tests", "-v"]

@@ -1,0 +1,56 @@
+== 目标服务: http://127.0.0.1:8000 ==
+   healthz ok, stats={'ingress_sync': 1, 'ingress_follow_up': 1, 'parse_errors': 0, 'paired': 1, 'timeout': 0, 'egress_sync': 2, 'egress_follow_up': 2, 'egress_errors': 0, 'captured': 4}
+
+== S1 单口延迟: A 路注入 120ms 人为延迟, B 路无延迟 ==
+  [PASS] S1 配对顺序 sync-first -- order=sync-first
+  [PASS] S1 A路驻留覆盖120ms人为延迟(>=100ms) -- A residence=120.802949 ms
+  [PASS] S1 A路驻留上限合理(<500ms) -- A residence=120.802949 ms
+  [PASS] S1 B路无额外延迟(<150ms) -- B residence=0.346559 ms
+  [PASS] S1 两路驻留差体现单口延迟(A-B>=80ms) -- A=120.802949 ms, B=0.346559 ms, diff=120.456 ms
+  [PASS] S1 Follow 原修正值保留(2500ns) -- before=2500.0 ns
+  [PASS] S1 path-a 修正链(原修正+驻留=新修正)且与下游实收一致 -- 驻留=120.802949ms, 原=2500.0ns, 新=120805449.0ns, 下游Follow correction=120805449.0ns
+  [PASS] S1 path-b 修正链(原修正+驻留=新修正)且与下游实收一致 -- 驻留=0.346559ms, 原=2500.0ns, 新=349059.0ns, 下游Follow correction=349059.0ns
+
+== S2 乱序: /api/drill/reorder 先发 Follow_Up 再发 Sync ==
+  [PASS] S2 引擎识别为 follow-first 乱序并配对成功 -- order=follow-first, status=paired
+  [PASS] S2 事件流记录了 Follow_Up 先到缓存
+  [PASS] S2 path-a 出口仍严格先 Sync 后 Follow_Up -- 实收顺序=['Sync', 'Follow_Up']
+  [PASS] S2 path-b 出口仍严格先 Sync 后 Follow_Up -- 实收顺序=['Sync', 'Follow_Up']
+  [PASS] S2 path-a 修正链(原修正+驻留=新修正)且与下游实收一致 -- 驻留=0.881833ms, 原=0.0ns, 新=881833.0ns, 下游Follow correction=881833.0ns
+  [PASS] S2 path-b 修正链(原修正+驻留=新修正)且与下游实收一致 -- 驻留=1.155197ms, 原=0.0ns, 新=1155197.0ns, 下游Follow correction=1155197.0ns
+
+== S3 暂缓一路出口: hold B, A 照常; 观察 B 积压后恢复 ==
+  [PASS] S3 暂缓B期间 A路照常收到 Sync+Follow -- A实收=['Sync', 'Follow_Up']
+  [PASS] S3 B路暂缓期间下游零实收(报文积压) -- B实收帧数=0
+  [PASS] S3 配对记录显示 B 的 Sync 尚未出口 -- B sync_egress_wall=None
+  [PASS] S3 A路在暂缓期间已完成驻留测量(<150ms) -- A residence=0.299694 ms
+  [PASS] S3 恢复后 B路按先Sync后Follow补出 -- B实收顺序=['Sync', 'Follow_Up'], 恢复后等待=0.01s
+  [PASS] S3 B路驻留如实包含暂缓时长(>=700ms) -- B residence=834.151851 ms
+  [PASS] S3 A路驻留不受B暂缓影响(<150ms) -- A residence=0.299694 ms
+  [PASS] S3 path-a 修正链(原修正+驻留=新修正)且与下游实收一致 -- 驻留=0.299694ms, 原=0.0ns, 新=299694.0ns, 下游Follow correction=299694.0ns
+  [PASS] S3 path-b 修正链(原修正+驻留=新修正)且与下游实收一致 -- 驻留=834.151851ms, 原=0.0ns, 新=834151851.0ns, 下游Follow correction=834151851.0ns
+
+== S4 配对超时: 短超时 0.6s, 分别只发 Sync / 只发 Follow_Up ==
+  [PASS] S4a 只发Sync -> 配对超时且 missing=follow -- status=timeout, missing=follow
+  [PASS] S4a path-a 的 Sync 已照常出口(1帧)且无 Follow -- 实收=['Sync']
+  [PASS] S4a path-b 的 Sync 已照常出口(1帧)且无 Follow -- 实收=['Sync']
+  [PASS] S4b 只发Follow_Up -> 配对超时且 missing=sync -- status=timeout, missing=sync
+  [PASS] S4b path-a 孤儿Follow按drop策略不出口 -- 实收帧数=0, follow_forwarded=False, note=配对超时: 缺失 Sync, Follow_Up 缓存丢弃(无法计算驻留修正)
+  [PASS] S4b path-b 孤儿Follow按drop策略不出口 -- 实收帧数=0, follow_forwarded=False, note=配对超时: 缺失 Sync, Follow_Up 缓存丢弃(无法计算驻留修正)
+
+== S5 外部 UDP 客户端: scripts/ptp_drill.py -> 127.0.0.1:3190 ==
+   client stdout:
+     [send] Sync       seq= 2506 len=44 -> 127.0.0.1:3190
+     [send] Follow_Up  seq= 2506 len=44 -> 127.0.0.1:3190
+     [done] 发送完成
+  [PASS] S5 外部 ptp_drill.py 退出码 0
+  [PASS] S5 外部 UDP 报文进入引擎并配对 -- status=paired
+  [PASS] S5 path-a 收到外部注入对应的转发报文
+  [PASS] S5 path-b 收到外部注入对应的转发报文
+  [PASS] S5 path-a 修正链(原修正+驻留=新修正)且与下游实收一致 -- 驻留=0.295015ms, 原=0.0ns, 新=295015.0ns, 下游Follow correction=295015.0ns
+  [PASS] S5 path-b 修正链(原修正+驻留=新修正)且与下游实收一致 -- 驻留=0.420453ms, 原=0.0ns, 新=420453.0ns, 下游Follow correction=420453.0ns
+
+报告已写入 /workspace/data/verify-report.json
+
+== 汇总: 35/35 项断言通过 ==
+全部场景核验通过。报告: /workspace/data/verify-report.json

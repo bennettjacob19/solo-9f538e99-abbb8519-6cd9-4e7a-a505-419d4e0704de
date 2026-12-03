@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PTPv2 双步透明时钟演练台</title>
+<style>
+  :root { --bg:#0f1420; --panel:#171e2e; --line:#28324a; --txt:#e6ebf5; --mut:#8b97b3; --ok:#37d67a; --warn:#ffb020; --bad:#ff5d6c; --accent:#4c8dff; --accent2:#7c5cff; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.5 -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; background:var(--bg); color:var(--txt); }
+  header { padding:14px 22px; background:linear-gradient(90deg,#141c30,#1b2340); border-bottom:1px solid var(--line); display:flex; align-items:center; gap:14px; flex-wrap:wrap; }
+  header h1 { font-size:18px; margin:0; }
+  header .sub { color:var(--mut); font-size:12px; }
+  .dot { width:10px;height:10px;border-radius:50%;background:var(--bad); display:inline-block; }
+  .dot.ok { background:var(--ok); box-shadow:0 0 8px var(--ok); }
+  a { color:var(--accent); }
+  main { padding:18px 22px 60px; max-width:1500px; margin:0 auto; }
+  .grid { display:grid; gap:14px; }
+  .cols-2 { grid-template-columns:repeat(auto-fit,minmax(420px,1fr)); }
+  .cols-3 { grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px 16px; }
+  .panel h2 { font-size:14px; margin:0 0 10px; display:flex; align-items:center; gap:8px; }
+  .panel h2 .tag { font-size:11px; color:var(--mut); font-weight:400; }
+  button { background:var(--accent); color:#fff; border:0; border-radius:8px; padding:7px 12px; font-size:13px; cursor:pointer; transition:filter .15s, transform .05s; }
+  button:hover { filter:brightness(1.12); }
+  button:active { transform:translateY(1px); }
+  button.ghost { background:#232d47; color:var(--txt); border:1px solid var(--line); }
+  button.warn { background:#b9790f; }
+  button.danger { background:#c23b4b; }
+  button.ok { background:#1f9d57; }
+  button.sm { padding:4px 9px; font-size:12px; border-radius:6px; }
+  input,select { background:#0e1424; border:1px solid var(--line); color:var(--txt); border-radius:7px; padding:6px 8px; font-size:13px; width:100%; }
+  label { font-size:12px; color:var(--mut); display:block; margin:8px 0 3px; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .row > * { flex:0 0 auto; }
+  .row .grow { flex:1 1 120px; }
+  table { width:100%; border-collapse:collapse; font-size:12.5px; }
+  th,td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th { color:var(--mut); font-weight:600; position:sticky; top:0; background:var(--panel); }
+  td.wrap, th.wrap { white-space:normal; word-break:break-all; }
+  .table-scroll { max-height:340px; overflow:auto; border:1px solid var(--line); border-radius:8px; }
+  .badge { display:inline-block; padding:1px 8px; border-radius:999px; font-size:11px; font-weight:600; }
+  .b-paired { background:rgba(55,214,122,.15); color:var(--ok); }
+  .b-timeout { background:rgba(255,93,108,.18); color:var(--bad); }
+  .b-pending,.b-awaiting-follow,.b-awaiting-sync { background:rgba(255,176,32,.15); color:var(--warn); }
+  .b-held { background:rgba(255,176,32,.2); color:var(--warn); }
+  .b-run { background:rgba(76,141,255,.18); color:#8fb4ff; }
+  .mono { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
+  .mut { color:var(--mut); }
+  .ok-text { color:var(--ok); } .warn-text { color:var(--warn); } .bad-text { color:var(--bad); }
+  .path-card { border:1px solid var(--line); border-radius:10px; padding:12px; background:#121a2c; }
+  .path-card.held { border-color:var(--warn); box-shadow:inset 0 0 0 1px rgba(255,176,32,.35); }
+  .path-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; }
+  .path-name { font-weight:700; font-size:14px; }
+  .kv { display:grid; grid-template-columns:auto 1fr; gap:2px 12px; font-size:12.5px; margin:6px 0 10px; }
+  .kv .k { color:var(--mut); }
+  #toast { position:fixed; right:18px; bottom:18px; display:flex; flex-direction:column; gap:8px; z-index:50; }
+  .toast-item { background:#22304f; border:1px solid var(--accent); padding:10px 14px; border-radius:10px; font-size:13px; max-width:420px; box-shadow:0 8px 30px rgba(0,0,0,.4); animation:slide .2s ease; }
+  .toast-item.err { border-color:var(--bad); }
+  @keyframes slide { from { transform:translateY(8px); opacity:0; } to { transform:none; opacity:1; } }
+  .note { font-size:12px; color:var(--mut); margin-top:8px; }
+  code { background:#0e1424; padding:1px 5px; border-radius:5px; }
+  .pill-row { display:flex; gap:6px; flex-wrap:wrap; margin-top:6px; }
+</style>
+</head>
+<body>
+<header>
+  <span class="dot" id="healthDot"></span>
+  <div>
+    <h1>PTPv2 双步透明时钟 · 两路驻留时间核对演练台</h1>
+    <div class="sub">FastAPI + 本地 UDP · 配对键 = 时钟域 / 源端口标识 / 序号 · <a href="/docs" target="_blank">OpenAPI /docs</a> · <a href="/api/residence" target="_blank">/api/residence</a></div>
+  </div>
+  <div style="margin-left:auto" class="row">
+    <label style="margin:0;display:flex;align-items:center;gap:6px">自动刷新
+      <select id="refreshSel" style="width:auto">
+        <option value="1000">1s</option><option value="2000" selected>2s</option><option value="5000">5s</option><option value="0">手动</option>
+      </select>
+    </label>
+    <button class="ghost sm" onclick="refreshAll()">立即刷新</button>
+  </div>
+</header>
+
+<main class="grid cols-2">
+  <!-- 场景控制 -->
+  <section class="panel">
+    <h2>演练场景注入 <span class="tag">全部经真实本地 UDP 发到入站口 :3190</span></h2>
+    <div class="row">
+      <div style="flex:1 1 150px">
+        <label>起始序号(留空自动)</label>
+        <input id="seq" type="number" min="0" max="65535" placeholder="自动递增">
+      </div>
+      <div style="flex:1 1 150px">
+        <label>同对间隔 gap ms</label>
+        <input id="gap" type="number" value="30" min="0" max="10000">
+      </div>
+      <div style="flex:1 1 150px">
+        <label>Follow 原修正值 ns</label>
+        <input id="corr" type="number" value="0" step="1">
+      </div>
+    </div>
+    <div class="pill-row" style="margin-top:12px">
+      <button class="ok" onclick="burst('sync-first')">① 正常: Sync→Follow_Up</button>
+      <button class="warn" onclick="reorder()">② 调换入包顺序: Follow_Up 先到</button>
+      <button class="danger" onclick="syncOnly()">③ 只发 Sync(测配对超时缺 Follow)</button>
+      <button class="danger" onclick="followOnly()">④ 只发 Follow_Up(测超时缺 Sync)</button>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button class="ghost" onclick="resetAll()">↺ 清空运行记录</button>
+      <span class="mut" style="font-size:12px">清空配对/实收/事件与计数, 保留暂缓与延迟设置</span>
+    </div>
+    <div class="note">API 等价调用: <code>POST /api/drill/burst</code> (<code>order=follow-first</code>)、<code>POST /api/drill/reorder</code>、<code>/api/drill/sync-only</code>、<code>/api/drill/follow-only</code>。</div>
+  </section>
+
+  <!-- 全局配对配置 -->
+  <section class="panel">
+    <h2>配对超时与缺失策略 <span class="tag">超时即记录 missing</span></h2>
+    <div class="row">
+      <div style="flex:1 1 160px">
+        <label>配对超时时间(秒, 对新配对生效)</label>
+        <input id="timeout" type="number" value="2" min="0.1" max="60" step="0.1">
+      </div>
+      <div style="flex:1 1 160px">
+        <label>超时后孤儿 Follow_Up</label>
+        <select id="timeoutAction">
+          <option value="drop">drop: 丢弃并记录缺失(默认)</option>
+          <option value="forward-raw">forward-raw: 原样转发(不加驻留)</option>
+        </select>
+      </div>
+      <div style="align-self:flex-end"><button onclick="applyConfig()">应用配置</button></div>
+    </div>
+    <div class="kv" style="margin-top:10px" id="statsKv"></div>
+  </section>
+
+  <!-- 两路出口控制 -->
+  <section class="panel" style="grid-column:1/-1">
+    <h2>两路出口(软件交换机的两条 PTP 转发路径) <span class="tag">每路独立 FIFO; 每出口先发 Sync 再发 Follow_Up</span></h2>
+    <div class="grid cols-2" id="pathCards"></div>
+  </section>
+
+  <!-- 驻留核对表 -->
+  <section class="panel" style="grid-column:1/-1">
+    <h2>两路驻留时间 / 修正值核对 <span class="tag">GET /api/residence · 驻留 = Sync 入站 → 本口 Sync 发出</span></h2>
+    <div class="table-scroll">
+      <table>
+        <thead><tr>
+          <th>配对键</th><th>顺序</th><th>配对状态</th><th>出口</th>
+          <th>驻留 ms</th><th>原修正 ns</th><th>补入驻留 ns</th><th>新修正 ns</th><th>Follow 发出</th><th>备注</th>
+        </tr></thead>
+        <tbody id="residenceBody"><tr><td colspan="10" class="mut">暂无数据, 先在上方发起一次演练</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 两路实收 -->
+  <section class="panel">
+    <h2>A 路下游实收报文 <span class="tag" id="capAmeta"></span></h2>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>时间(UTC)</th><th>类型</th><th>序号</th><th>correction ns</th><th>说明</th></tr></thead>
+        <tbody id="capA"></tbody>
+      </table>
+    </div>
+  </section>
+  <section class="panel">
+    <h2>B 路下游实收报文 <span class="tag" id="capBmeta"></span></h2>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th>时间(UTC)</th><th>类型</th><th>序号</th><th>correction ns</th><th>说明</th></tr></thead>
+        <tbody id="capB"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 事件 -->
+  <section class="panel" style="grid-column:1/-1">
+    <h2>事件流 <span class="tag">最近 30 条</span></h2>
+    <div class="table-scroll" style="max-height:260px">
+      <table>
+        <thead><tr><th>#</th><th>时间</th><th>类型</th><th>内容</th></tr></thead>
+        <tbody id="eventsBody"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<div id="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+function toast(msg, isErr) {
+  const box = $('toast'); const el = document.createElement('div');
+  el.className = 'toast-item' + (isErr ? ' err' : ''); el.textContent = msg;
+  box.appendChild(el); setTimeout(() => el.remove(), 5200);
+}
+async function api(method, url, body) {
+  const opt = { method, headers: {} };
+  if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
+  const r = await fetch(url, opt);
+  let data = null;
+  try { data = await r.json(); } catch (e) {}
+  if (!r.ok) throw new Error((data && data.detail) ? JSON.stringify(data.detail) : ('HTTP ' + r.status));
+  return data;
+}
+function seqPayload() {
+  const v = $('seq').value.trim();
+  return { sequence_id: v === '' ? null : Number(v), gap_ms: Number($('gap').value || 30), correction_ns: Number($('corr').value || 0) };
+}
+async function burst(order) {
+  try {
+    const p = seqPayload();
+    const r = await api('POST', '/api/drill/burst', { order, ...p });
+    toast('已注入 ' + r.injected.map(x => `seq${x.sequence_id}(${x.sent_order})`).join(', '));
+    refreshAll();
+  } catch (e) { toast('注入失败: ' + e.message, true); }
+}
+async function reorder() {
+  try {
+    const p = seqPayload();
+    const r = await api('POST', '/api/drill/reorder', { gap_ms: p.gap_ms, sequence_id: p.sequence_id, correction_ns: p.correction_ns });
+    toast('已调换顺序: Follow_Up → Sync, seq=' + r.injected[0].sequence_id);
+    setTimeout(refreshAll, 400); refreshAll();
+  } catch (e) { toast('注入失败: ' + e.message, true); }
+}
+async function syncOnly() {
+  try { const p = seqPayload(); const r = await api('POST', '/api/drill/sync-only', { sequence_id: p.sequence_id });
+    toast('仅注入 Sync seq=' + r.injected.sequence_id + ', 等待配对超时…'); refreshAll(); }
+  catch (e) { toast(e.message, true); }
+}
+async function followOnly() {
+  try { const p = seqPayload(); const r = await api('POST', '/api/drill/follow-only', { sequence_id: p.sequence_id, correction_ns: p.correction_ns });
+    toast('仅注入 Follow_Up seq=' + r.injected.sequence_id + ', 等待配对超时…'); refreshAll(); }
+  catch (e) { toast(e.message, true); }
+}
+async function resetAll() {
+  try { await api('POST', '/api/reset'); toast('运行记录已清空'); refreshAll(); } catch (e) { toast(e.message, true); }
+}
+async function applyConfig() {
+  try {
+    await api('PUT', '/api/config', { pair_timeout_s: Number($('timeout').value), timeout_action: $('timeoutAction').value });
+    toast('配置已应用(超时对新配对生效)'); refreshAll();
+  } catch (e) { toast(e.message, true); }
+}
+async function hold(id, held) {
+  try { await api('POST', `/api/paths/${id}/hold`, { held }); toast(`${id} ${held ? '已暂缓' : '已恢复'}`); refreshAll(); }
+  catch (e) { toast(e.message, true); }
+}
+async function setDelay(id) {
+  const v = Number(document.getElementById('delay-' + id).value || 0);
+  try { await api('POST', `/api/paths/${id}/delay`, { delay_ms: v }); toast(`${id} 延迟设为 ${v} ms`); refreshAll(); }
+  catch (e) { toast(e.message, true); }
+}
+function badge(status) {
+  const map = { paired: 'b-paired', timeout: 'b-timeout', pending: 'b-pending', 'awaiting-follow': 'b-awaiting-follow', 'awaiting-sync': 'b-awaiting-sync' };
+  return `<span class="badge ${map[status] || 'b-pending'}">${status}</span>`;
+}
+function fmtNs(v) { return v === null || v === undefined ? '—' : Number(v).toFixed(3); }
+function esc(s) { return String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+async function loadPaths() {
+  const r = await api('GET', '/api/paths');
+  $('pathCards').innerHTML = r.paths.map(p => `
+    <div class="path-card ${p.held ? 'held' : ''}">
+      <div class="path-head">
+        <div class="path-name">${esc(p.label)} <span class="mono mut" style="font-size:12px">${p.path_id} → ${p.target_host}:${p.target_port} (观测口 ${p.sink_port})</span></div>
+        ${p.held ? '<span class="badge b-held">已暂缓</span>' : '<span class="badge b-paired">转发中</span>'}
+      </div>
+      <div class="kv">
+        <span class="k">状态</span><span>${p.held ? '<span class="warn-text">出口闸门关闭, 报文在队列积压</span>' : '<span class="ok-text">正常 drain</span>'} · 人为延迟 <b>${p.delay_ms} ms</b></span>
+        <span class="k">队列深度</span><span class="mono">${p.queue_depth}</span>
+        <span class="k">已发出</span><span class="mono">Sync ${p.sync_sent} / Follow ${p.follow_sent} · 错误 ${p.egress_errors}</span>
+        <span class="k">最近驻留</span><span class="mono">${p.last_residence_ms == null ? '—' : p.last_residence_ms + ' ms (' + p.last_residence_ns + ' ns)'}</span>
+      </div>
+      <div class="row">
+        <button class="${p.held ? 'ok' : 'warn'} sm" onclick="hold('${p.path_id}', ${!p.held})">${p.held ? '▶ 恢复出口' : '⏸ 暂缓此路'}</button>
+        <input id="delay-${p.path_id}" type="number" min="0" max="60000" step="1" value="${p.delay_ms}" style="width:110px" placeholder="延迟ms">
+        <button class="ghost sm" onclick="setDelay('${p.path_id}')">设置单口延迟</button>
+      </div>
+    </div>`).join('');
+}
+
+async function loadResidence() {
+  const r = await api('GET', '/api/residence?limit=30');
+  const tb = $('residenceBody');
+  if (!r.rows.length) { tb.innerHTML = '<tr><td colspan="10" class="mut">暂无数据</td></tr>'; return; }
+  tb.innerHTML = r.rows.map(x => `
+    <tr>
+      <td class="mono wrap">${esc(x.key)}</td>
+      <td>${x.order ? (x.order === 'follow-first' ? '<span class="warn-text">Follow先</span>' : 'Sync先') : '—'}</td>
+      <td>${badge(x.status)}${x.missing ? ` <span class="bad-text">缺${x.missing}</span>` : ''}</td>
+      <td class="mono">${x.path_id}</td>
+      <td class="mono ${x.residence_ms != null && x.residence_ms > 5 ? 'warn-text' : ''}">${x.residence_ms == null ? '—' : x.residence_ms}</td>
+      <td class="mono">${fmtNs(x.correction_before_ns)}</td>
+      <td class="mono">${x.residence_added_ns == null ? '—' : x.residence_added_ns}</td>
+      <td class="mono ok-text">${fmtNs(x.correction_after_ns)}</td>
+      <td>${x.follow_forwarded ? '<span class="ok-text">是</span>' : '否'}</td>
+      <td class="wrap mut">${esc(x.note || '')}</td>
+    </tr>`).join('');
+}
+
+async function loadCaptured(pathId, tbodyId, metaId) {
+  const r = await api('GET', `/api/paths/${pathId}/captured?limit=12`);
+  $(metaId).textContent = `缓冲 ${r.total_buffered} 帧, 显示最近 ${r.packets.length}`;
+  $(tbodyId).innerHTML = r.packets.length ? r.packets.map(c => `
+    <tr>
+      <td class="mono">${(c.recv_wall || '').replace('T', ' ').replace('Z', '')}</td>
+      <td>${c.message_type}${c.message_type_code === 0x8 ? '' : ''}</td>
+      <td class="mono">${c.sequence_id}</td>
+      <td class="mono ${Math.abs(c.correction_ns) > 1 ? 'ok-text' : ''}">${c.correction_ns.toFixed(3)}</td>
+      <td class="wrap mut">${esc(c.note || '')}</td>
+    </tr>`).join('') : '<tr><td colspan="5" class="mut">该路观测口尚未收到报文</td></tr>';
+}
+
+async function loadEvents() {
+  const r = await api('GET', '/api/events?limit=30');
+  $('eventsBody').innerHTML = r.events.map(e => `
+    <tr><td class="mono">${e.seq}</td><td class="mono">${(e.wall||'').replace('T',' ').replace('Z','')}</td>
+    <td><span class="badge b-run">${esc(e.kind)}</span></td><td class="wrap">${esc(e.message)}</td></tr>`).join('');
+}
+
+async function loadStats() {
+  const h = await api('GET', '/healthz');
+  $('healthDot').className = 'dot ' + (h.status === 'ok' ? 'ok' : '');
+  const s = h.stats;
+  $('statsKv').innerHTML = `
+    <span class="k">入站</span><span class="mono">Sync ${s.ingress_sync} · Follow ${s.ingress_follow_up} · 解析错误 ${s.parse_errors}</span>
+    <span class="k">配对</span><span class="mono ok-text">成功 ${s.paired}</span> · <span class="mono bad-text">超时 ${s.timeout}</span>
+    <span class="k">出口</span><span class="mono">Sync ${s.egress_sync} · Follow ${s.egress_follow_up} · 错误 ${s.egress_errors}</span>
+    <span class="k">下游实收</span><span class="mono">${s.captured} 帧</span>`;
+}
+
+async function refreshAll() {
+  try {
+    await Promise.all([loadStats(), loadPaths(), loadResidence(), loadCaptured('path-a','capA','capAmeta'), loadCaptured('path-b','capB','capBmeta'), loadEvents()]);
+  } catch (e) { /* 轮询失败静默, toast 已在操作时处理 */ }
+}
+let timer = null;
+function schedule() {
+  if (timer) clearInterval(timer);
+  const ms = Number($('refreshSel').value);
+  if (ms > 0) timer = setInterval(refreshAll, ms);
+}
+$('refreshSel').addEventListener('change', schedule);
+refreshAll(); schedule();
+</script>
+</body>
+</html>

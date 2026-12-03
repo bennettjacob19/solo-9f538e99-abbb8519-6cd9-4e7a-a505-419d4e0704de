@@ -1,0 +1,465 @@
+{
+  "generated_at": "2026-12-02T14:59:59+0000",
+  "base_url": "http://127.0.0.1:8000",
+  "total_checks": 35,
+  "passed": 35,
+  "failed": 0,
+  "checks": [
+    {
+      "name": "S1 配对顺序 sync-first",
+      "ok": true,
+      "detail": "order=sync-first",
+      "metrics": {}
+    },
+    {
+      "name": "S1 A路驻留覆盖120ms人为延迟(>=100ms)",
+      "ok": true,
+      "detail": "A residence=120.543588 ms",
+      "metrics": {}
+    },
+    {
+      "name": "S1 A路驻留上限合理(<500ms)",
+      "ok": true,
+      "detail": "A residence=120.543588 ms",
+      "metrics": {}
+    },
+    {
+      "name": "S1 B路无额外延迟(<150ms)",
+      "ok": true,
+      "detail": "B residence=0.165178 ms",
+      "metrics": {}
+    },
+    {
+      "name": "S1 两路驻留差体现单口延迟(A-B>=80ms)",
+      "ok": true,
+      "detail": "A=120.543588 ms, B=0.165178 ms, diff=120.378 ms",
+      "metrics": {}
+    },
+    {
+      "name": "S1 Follow 原修正值保留(2500ns)",
+      "ok": true,
+      "detail": "before=2500.0 ns",
+      "metrics": {}
+    },
+    {
+      "name": "S1 path-a 修正链(原修正+驻留=新修正)且与下游实收一致",
+      "ok": true,
+      "detail": "驻留=120.543588ms, 原=2500.0ns, 新=120546088.0ns, 下游Follow correction=120546088.0ns",
+      "metrics": {
+        "residence_ms": 120.543588,
+        "correction_before_ns": 2500.0,
+        "correction_after_ns": 120546088.0,
+        "captured_follow_correction_ns": 120546088.0
+      }
+    },
+    {
+      "name": "S1 path-b 修正链(原修正+驻留=新修正)且与下游实收一致",
+      "ok": true,
+      "detail": "驻留=0.165178ms, 原=2500.0ns, 新=167678.0ns, 下游Follow correction=167678.0ns",
+      "metrics": {
+        "residence_ms": 0.165178,
+        "correction_before_ns": 2500.0,
+        "correction_after_ns": 167678.0,
+        "captured_follow_correction_ns": 167678.0
+      }
+    },
+    {
+      "name": "S2 引擎识别为 follow-first 乱序并配对成功",
+      "ok": true,
+      "detail": "order=follow-first, status=paired",
+      "metrics": {}
+    },
+    {
+      "name": "S2 事件流记录了 Follow_Up 先到缓存",
+      "ok": true,
+      "detail": "",
+      "metrics": {}
+    },
+    {
+      "name": "S2 path-a 出口仍严格先 Sync 后 Follow_Up",
+      "ok": true,
+      "detail": "实收顺序=['Sync', 'Follow_Up']",
+      "metrics": {}
+    },
+    {
+      "name": "S2 path-b 出口仍严格先 Sync 后 Follow_Up",
+      "ok": true,
+      "detail": "实收顺序=['Sync', 'Follow_Up']",
+      "metrics": {}
+    },
+    {
+      "name": "S2 path-a 修正链(原修正+驻留=新修正)且与下游实收一致",
+      "ok": true,
+      "detail": "驻留=0.75388ms, 原=0.0ns, 新=753880.0ns, 下游Follow correction=753880.0ns",
+      "metrics": {
+        "residence_ms": 0.75388,
+        "correction_before_ns": 0.0,
+        "correction_after_ns": 753880.0,
+        "captured_follow_correction_ns": 753880.0
+      }
+    },
+    {
+      "name": "S2 path-b 修正链(原修正+驻留=新修正)且与下游实收一致",
+      "ok": true,
+      "detail": "驻留=1.061257ms, 原=0.0ns, 新=1061257.0ns, 下游Follow correction=1061257.0ns",
+      "metrics": {
+        "residence_ms": 1.061257,
+        "correction_before_ns": 0.0,
+        "correction_after_ns": 1061257.0,
+        "captured_follow_correction_ns": 1061257.0
+      }
+    },
+    {
+      "name": "S3 暂缓B期间 A路照常收到 Sync+Follow",
+      "ok": true,
+      "detail": "A实收=['Sync', 'Follow_Up']",
+      "metrics": {}
+    },
+    {
+      "name": "S3 B路暂缓期间下游零实收(报文积压)",
+      "ok": true,
+      "detail": "B实收帧数=0",
+      "metrics": {}
+    },
+    {
+      "name": "S3 配对记录显示 B 的 Sync 尚未出口",
+      "ok": true,
+      "detail": "B sync_egress_wall=None",
+      "metrics": {}
+    },
+    {
+      "name": "S3 A路在暂缓期间已完成驻留测量(<150ms)",
+      "ok": true,
+      "detail": "A residence=0.359479 ms",
+      "metrics": {}
+    },
+    {
+      "name": "S3 恢复后 B路按先Sync后Follow补出",
+      "ok": true,
+      "detail": "B实收顺序=['Sync', 'Follow_Up'], 恢复后等待=0.01s",
+      "metrics": {}
+    },
+    {
+      "name": "S3 B路驻留如实包含暂缓时长(>=700ms)",
+      "ok": true,
+      "detail": "B residence=834.005011 ms",
+      "metrics": {}
+    },
+    {
+      "name": "S3 A路驻留不受B暂缓影响(<150ms)",
+      "ok": true,
+      "detail": "A residence=0.359479 ms",
+      "metrics": {}
+    },
+    {
+      "name": "S3 path-a 修正链(原修正+驻留=新修正)且与下游实收一致",
+      "ok": true,
+      "detail": "驻留=0.359479ms, 原=0.0ns, 新=359479.0ns, 下游Follow correction=359479.0ns",
+      "metrics": {
+        "residence_ms": 0.359479,
+        "correction_before_ns": 0.0,
+        "correction_after_ns": 359479.0,
+        "captured_follow_correction_ns": 359479.0
+      }
+    },
+    {
+      "name": "S3 path-b 修正链(原修正+驻留=新修正)且与下游实收一致",
+      "ok": true,
+      "detail": "驻留=834.005011ms, 原=0.0ns, 新=834005011.0ns, 下游Follow correction=834005011.0ns",
+      "metrics": {
+        "residence_ms": 834.005011,
+        "correction_before_ns": 0.0,
+        "correction_after_ns": 834005011.0,
+        "captured_follow_correction_ns": 834005011.0
+      }
+    },
+    {
+      "name": "S4a 只发Sync -> 配对超时且 missing=follow",
+      "ok": true,
+      "detail": "status=timeout, missing=follow",
+      "metrics": {}
+    },
+    {
+      "name": "S4a path-a 的 Sync 已照常出口(1帧)且无 Follow",
+      "ok": true,
+      "detail": "实收=['Sync']",
+      "metrics": {}
+    },
+    {
+      "name": "S4a path-b 的 Sync 已照常出口(1帧)且无 Follow",
+      "ok": true,
+      "detail": "实收=['Sync']",
+      "metrics": {}
+    },
+    {
+      "name": "S4b 只发Follow_Up -> 配对超时且 missing=sync",
+      "ok": true,
+      "detail": "status=timeout, missing=sync",
+      "metrics": {}
+    },
+    {
+      "name": "S4b path-a 孤儿Follow按drop策略不出口",
+      "ok": true,
+      "detail": "实收帧数=0, follow_forwarded=False, note=配对超时: 缺失 Sync, Follow_Up 缓存丢弃(无法计算驻留修正)",
+      "metrics": {}
+    },
+    {
+      "name": "S4b path-b 孤儿Follow按drop策略不出口",
+      "ok": true,
+      "detail": "实收帧数=0, follow_forwarded=False, note=配对超时: 缺失 Sync, Follow_Up 缓存丢弃(无法计算驻留修正)",
+      "metrics": {}
+    },
+    {
+      "name": "S5 外部 ptp_drill.py 退出码 0",
+      "ok": true,
+      "detail": "",
+      "metrics": {}
+    },
+    {
+      "name": "S5 外部 UDP 报文进入引擎并配对",
+      "ok": true,
+      "detail": "status=paired",
+      "metrics": {}
+    },
+    {
+      "name": "S5 path-a 收到外部注入对应的转发报文",
+      "ok": true,
+      "detail": "",
+      "metrics": {}
+    },
+    {
+      "name": "S5 path-b 收到外部注入对应的转发报文",
+      "ok": true,
+      "detail": "",
+      "metrics": {}
+    },
+    {
+      "name": "S5 path-a 修正链(原修正+驻留=新修正)且与下游实收一致",
+      "ok": true,
+      "detail": "驻留=0.259744ms, 原=0.0ns, 新=259744.0ns, 下游Follow correction=259744.0ns",
+      "metrics": {
+        "residence_ms": 0.259744,
+        "correction_before_ns": 0.0,
+        "correction_after_ns": 259744.0,
+        "captured_follow_correction_ns": 259744.0
+      }
+    },
+    {
+      "name": "S5 path-b 修正链(原修正+驻留=新修正)且与下游实收一致",
+      "ok": true,
+      "detail": "驻留=0.385111ms, 原=0.0ns, 新=385111.0ns, 下游Follow correction=385111.0ns",
+      "metrics": {
+        "residence_ms": 0.385111,
+        "correction_before_ns": 0.0,
+        "correction_after_ns": 385111.0,
+        "captured_follow_correction_ns": 385111.0
+      }
+    }
+  ],
+  "scenarios": {
+    "S1_single_port_delay": {
+      "seq": 2101,
+      "path_a_residence_ms": 120.543588,
+      "path_b_residence_ms": 0.165178
+    },
+    "S2_reorder": {
+      "seq": 2202,
+      "order": "follow-first"
+    },
+    "S3_hold_one_path": {
+      "seq": 2303,
+      "path_a_residence_ms": 0.359479,
+      "path_b_residence_ms": 834.005011,
+      "resume_flush_wait_s": 0.006
+    },
+    "S4_pair_timeout": {
+      "sync_only_seq": 2404,
+      "follow_only_seq": 2405,
+      "sync_status": "timeout",
+      "follow_status": "timeout"
+    },
+    "S5_external_udp_client": {
+      "seq": 2506,
+      "client_returncode": 0
+    }
+  },
+  "residence_snapshot": {
+    "rows": [
+      {
+        "key": "d0/020000fffe000001/p1/seq2506",
+        "domain": 0,
+        "source_clock_id": "020000fffe000001",
+        "source_port": 1,
+        "sequence_id": 2506,
+        "order": "sync-first",
+        "status": "paired",
+        "missing": null,
+        "path_id": "path-a",
+        "sync_egress_wall": "2026-12-02T14:59:59.375+00:00",
+        "sync_egress_perf_ns": 1569912468394058,
+        "residence_ns": 259744,
+        "residence_ms": 0.259744,
+        "follow_egress_wall": "2026-12-02T14:59:59.396+00:00",
+        "follow_egress_perf_ns": 1569912488805186,
+        "correction_before_ns": 0.0,
+        "residence_added_ns": 259744,
+        "correction_after_ns": 259744.0,
+        "correction_after_raw": 17022582784,
+        "follow_forwarded": true,
+        "note": null
+      },
+      {
+        "key": "d0/020000fffe000001/p1/seq2506",
+        "domain": 0,
+        "source_clock_id": "020000fffe000001",
+        "source_port": 1,
+        "sequence_id": 2506,
+        "order": "sync-first",
+        "status": "paired",
+        "missing": null,
+        "path_id": "path-b",
+        "sync_egress_wall": "2026-12-02T14:59:59.375+00:00",
+        "sync_egress_perf_ns": 1569912468519425,
+        "residence_ns": 385111,
+        "residence_ms": 0.385111,
+        "follow_egress_wall": "2026-12-02T14:59:59.396+00:00",
+        "follow_egress_perf_ns": 1569912488944103,
+        "correction_before_ns": 0.0,
+        "residence_added_ns": 385111,
+        "correction_after_ns": 385111.0,
+        "correction_after_raw": 25238634496,
+        "follow_forwarded": true,
+        "note": null
+      },
+      {
+        "key": "d0/020000fffe000001/p1/seq2405",
+        "domain": 0,
+        "source_clock_id": "020000fffe000001",
+        "source_port": 1,
+        "sequence_id": 2405,
+        "order": null,
+        "status": "timeout",
+        "missing": "sync",
+        "path_id": "path-a",
+        "sync_egress_wall": null,
+        "sync_egress_perf_ns": null,
+        "residence_ns": null,
+        "residence_ms": null,
+        "follow_egress_wall": null,
+        "follow_egress_perf_ns": null,
+        "correction_before_ns": null,
+        "residence_added_ns": null,
+        "correction_after_ns": null,
+        "correction_after_raw": null,
+        "follow_forwarded": false,
+        "note": "配对超时: 缺失 Sync, Follow_Up 缓存丢弃(无法计算驻留修正)"
+      },
+      {
+        "key": "d0/020000fffe000001/p1/seq2405",
+        "domain": 0,
+        "source_clock_id": "020000fffe000001",
+        "source_port": 1,
+        "sequence_id": 2405,
+        "order": null,
+        "status": "timeout",
+        "missing": "sync",
+        "path_id": "path-b",
+        "sync_egress_wall": null,
+        "sync_egress_perf_ns": null,
+        "residence_ns": null,
+        "residence_ms": null,
+        "follow_egress_wall": null,
+        "follow_egress_perf_ns": null,
+        "correction_before_ns": null,
+        "residence_added_ns": null,
+        "correction_after_ns": null,
+        "correction_after_raw": null,
+        "follow_forwarded": false,
+        "note": "配对超时: 缺失 Sync, Follow_Up 缓存丢弃(无法计算驻留修正)"
+      },
+      {
+        "key": "d0/020000fffe000001/p1/seq2404",
+        "domain": 0,
+        "source_clock_id": "020000fffe000001",
+        "source_port": 1,
+        "sequence_id": 2404,
+        "order": null,
+        "status": "timeout",
+        "missing": "follow",
+        "path_id": "path-a",
+        "sync_egress_wall": "2026-12-02T14:59:57.693+00:00",
+        "sync_egress_perf_ns": 1569910786466459,
+        "residence_ns": 633751,
+        "residence_ms": 0.633751,
+        "follow_egress_wall": null,
+        "follow_egress_perf_ns": null,
+        "correction_before_ns": null,
+        "residence_added_ns": null,
+        "correction_after_ns": null,
+        "correction_after_raw": null,
+        "follow_forwarded": false,
+        "note": "配对超时: Follow_Up 缺失, 本路无 Follow_Up 发出"
+      },
+      {
+        "key": "d0/020000fffe000001/p1/seq2404",
+        "domain": 0,
+        "source_clock_id": "020000fffe000001",
+        "source_port": 1,
+        "sequence_id": 2404,
+        "order": null,
+        "status": "timeout",
+        "missing": "follow",
+        "path_id": "path-b",
+        "sync_egress_wall": "2026-12-02T14:59:57.694+00:00",
+        "sync_egress_perf_ns": 1569910786611242,
+        "residence_ns": 778534,
+        "residence_ms": 0.778534,
+        "follow_egress_wall": null,
+        "follow_egress_perf_ns": null,
+        "correction_before_ns": null,
+        "residence_added_ns": null,
+        "correction_after_ns": null,
+        "correction_after_raw": null,
+        "follow_forwarded": false,
+        "note": "配对超时: Follow_Up 缺失, 本路无 Follow_Up 发出"
+      }
+    ],
+    "count": 6
+  },
+  "paths": {
+    "paths": [
+      {
+        "path_id": "path-a",
+        "label": "A路(端口1)",
+        "target_host": "127.0.0.1",
+        "target_port": 3301,
+        "sink_port": 3301,
+        "held": false,
+        "delay_ms": 0.0,
+        "queue_depth": 0,
+        "sync_sent": 2,
+        "follow_sent": 1,
+        "egress_errors": 0,
+        "last_residence_ns": 259744,
+        "last_residence_ms": 0.259744,
+        "last_sync_wall": "2026-12-02T14:59:59.375+00:00"
+      },
+      {
+        "path_id": "path-b",
+        "label": "B路(端口2)",
+        "target_host": "127.0.0.1",
+        "target_port": 3302,
+        "sink_port": 3302,
+        "held": false,
+        "delay_ms": 0.0,
+        "queue_depth": 0,
+        "sync_sent": 2,
+        "follow_sent": 1,
+        "egress_errors": 0,
+        "last_residence_ns": 385111,
+        "last_residence_ms": 0.385111,
+        "last_sync_wall": "2026-12-02T14:59:59.375+00:00"
+      }
+    ]
+  }
+}
