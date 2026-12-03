@@ -4,17 +4,21 @@ import unittest
 
 from app.ptp import (
     CORRECTION_SCALE,
+    FLAG_TWO_STEP,
     MSG_FOLLOW_UP,
     MSG_SYNC,
     PairKey,
     PtpError,
     build_follow_up,
+    build_one_step_sync,
     build_sync,
     clock_id_from_hex,
     decode_correction_raw,
     encode_correction_ns,
     parse_message,
     patch_correction,
+    patch_flags,
+    patch_origin_timestamp,
 )
 
 
@@ -91,6 +95,51 @@ class CodecTests(unittest.TestCase):
             parse_message(b"short")
         with self.assertRaises(PtpError):
             parse_message(b"\x00\x01" + b"\x00" * 42)  # version 1
+
+    def test_patch_flags_clears_two_step_only(self) -> None:
+        frame = build_sync(sequence_id=11)
+        self.assertTrue(parse_message(frame).flags & FLAG_TWO_STEP)
+        cleared = patch_flags(frame, parse_message(frame).flags & ~FLAG_TWO_STEP)
+        self.assertEqual(parse_message(cleared).flags & FLAG_TWO_STEP, 0)
+        # 除 flagField 外字节不变
+        self.assertEqual(frame[:6], cleared[:6])
+        self.assertEqual(frame[8:], cleared[8:])
+
+    def test_patch_origin_timestamp_roundtrip(self) -> None:
+        frame = build_sync(sequence_id=12, origin_seconds=1_700_000_000, origin_nanos=1)
+        moved = patch_origin_timestamp(frame, 1_700_000_999, 777_777)
+        msg = parse_message(moved)
+        self.assertEqual(msg.origin_seconds, 1_700_000_999)
+        self.assertEqual(msg.origin_nanos, 777_777)
+        # 头部其余字段(序号/类型/域)不动
+        self.assertEqual(msg.sequence_id, 12)
+        self.assertEqual(msg.message_type, MSG_SYNC)
+        with self.assertRaises(PtpError):
+            patch_origin_timestamp(frame, 1_700_000_000, 1_000_000_000)
+
+    def test_build_one_step_sync_contract(self) -> None:
+        """单步 Sync: 清双步标志, 发起时间取自 Follow_Up, 修正值按入参改写, 其余标识保留。"""
+        sync = build_sync(domain=7, sequence_id=909, source_port=3,
+                          origin_seconds=1_700_000_000, origin_nanos=111, correction_ns=100.0)
+        follow = build_follow_up(domain=7, sequence_id=909, source_port=3,
+                                 precise_seconds=1_700_000_005, precise_nanos=222, correction_ns=2500.0)
+        follow_msg = parse_message(follow)
+        merged_raw = (parse_message(sync).correction_raw + follow_msg.correction_raw
+                      + 12_345 * CORRECTION_SCALE)
+        one = build_one_step_sync(sync, follow_msg, merged_raw)
+        m = parse_message(one)
+        self.assertEqual(len(one), 44)
+        self.assertEqual(m.message_type, MSG_SYNC)
+        self.assertEqual(m.flags & FLAG_TWO_STEP, 0)  # 双步标志已清
+        self.assertEqual(m.origin_seconds, 1_700_000_005)  # 发起时间取自 Follow_Up
+        self.assertEqual(m.origin_nanos, 222)
+        # 域 / 源端口标识 / 序号保留
+        self.assertEqual(m.domain, 7)
+        self.assertEqual(m.clock_id, parse_message(sync).clock_id)
+        self.assertEqual(m.source_port, 3)
+        self.assertEqual(m.sequence_id, 909)
+        # 修正 = 100 + 2500 + 12345(ns)
+        self.assertAlmostEqual(m.correction_ns, 100.0 + 2500.0 + 12_345.0, places=3)
 
 
 if __name__ == "__main__":

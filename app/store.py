@@ -83,10 +83,18 @@ class PathPairResult:
     correction_after_ns: Optional[float] = None
     follow_forwarded: bool = False
     note: Optional[str] = None
+    # ---- 单步口专用 ----
+    mode: str = "two-step"  # two-step | one-step
+    one_step_sent: bool = False  # 单步 Sync 是否真的从本口发出
+    skipped: bool = False  # 单步口是否跳过该对(缺帧超时 / 发起时间倒退)
+    skip_reason: Optional[str] = None  # timeout-missing | origin-regression | correction-overflow
+    origin_after_ns: Optional[int] = None  # 合成单步 Sync 采用的发起时间(取自 Follow_Up)
+    sync_correction_before_raw: Optional[int] = None  # 入站 Sync 自身原修正(单步要合计两帧)
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "path_id": self.path_id,
+            "mode": self.mode,
             "sync_egress_wall": self.sync_egress_wall,
             "sync_egress_perf_ns": self.sync_egress_perf_ns,
             "residence_ns": self.residence_ns,
@@ -102,6 +110,10 @@ class PathPairResult:
             ),
             "correction_after_raw": self.correction_after_raw,
             "follow_forwarded": self.follow_forwarded,
+            "one_step_sent": self.one_step_sent,
+            "skipped": self.skipped,
+            "skip_reason": self.skip_reason,
+            "origin_after_ns": self.origin_after_ns,
             "note": self.note,
         }
 
@@ -122,6 +134,7 @@ class PairRecord:
     timeout_s: float = 2.0
     sync_summary: Optional[dict] = None
     follow_summary: Optional[dict] = None
+    sync_msg: Optional[PtpMessage] = None  # 保留原始 Sync 帧, 供单步口合成单步 Sync
     follow_msg: Optional[PtpMessage] = None  # 保留原始 Follow_Up 帧, 供先到缓存/超时处理
     paths: dict[str, PathPairResult] = field(default_factory=dict)
     watchdog_task: Any = None  # asyncio.Task, 不序列化
@@ -203,6 +216,10 @@ class Store:
             "timeout": 0,
             "egress_sync": 0,
             "egress_follow_up": 0,
+            "egress_one_step_sync": 0,
+            "one_step_skipped_timeout": 0,
+            "one_step_skipped_origin": 0,
+            "one_step_skipped_overflow": 0,
             "egress_errors": 0,
             "captured": 0,
         }
@@ -228,7 +245,7 @@ class Store:
                 created_wall=wall_now(),
                 created_perf_ns=perf_now(),
                 timeout_s=self.settings.pair_timeout_s,
-                paths={pc.path_id: PathPairResult(pc.path_id) for pc in self.settings.paths},
+                paths={pc.path_id: PathPairResult(pc.path_id, mode=pc.mode) for pc in self.settings.paths},
             )
             self.pairs[kid] = rec
             self.pair_order.append(kid)

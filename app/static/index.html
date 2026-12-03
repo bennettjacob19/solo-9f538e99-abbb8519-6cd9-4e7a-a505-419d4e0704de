@@ -67,8 +67,8 @@
 <header>
   <span class="dot" id="healthDot"></span>
   <div>
-    <h1>PTPv2 双步透明时钟 · 两路驻留时间核对演练台</h1>
-    <div class="sub">FastAPI + 本地 UDP · 配对键 = 时钟域 / 源端口标识 / 序号 · <a href="/docs" target="_blank">OpenAPI /docs</a> · <a href="/api/residence" target="_blank">/api/residence</a></div>
+    <h1>PTPv2 透明时钟 · 单步/双步双出口驻留核对演练台</h1>
+    <div class="sub">A 口单步(只发一帧 Sync) · B 口双步(Sync+Follow_Up) · 配对键 = 时钟域 / 源端口标识 / 序号 · <a href="/docs" target="_blank">OpenAPI /docs</a> · <a href="/api/residence" target="_blank">/api/residence</a></div>
   </div>
   <div style="margin-left:auto" class="row">
     <label style="margin:0;display:flex;align-items:center;gap:6px">自动刷新
@@ -133,18 +133,18 @@
 
   <!-- 两路出口控制 -->
   <section class="panel" style="grid-column:1/-1">
-    <h2>两路出口(软件交换机的两条 PTP 转发路径) <span class="tag">每路独立 FIFO; 每出口先发 Sync 再发 Follow_Up</span></h2>
+    <h2>两路出口(单步接收器 + 双步下游) <span class="tag">每路独立 FIFO; 双步口先发 Sync 再发 Follow_Up, 单步口等齐后只发一帧 Sync</span></h2>
     <div class="grid cols-2" id="pathCards"></div>
   </section>
 
   <!-- 驻留核对表 -->
   <section class="panel" style="grid-column:1/-1">
-    <h2>两路驻留时间 / 修正值核对 <span class="tag">GET /api/residence · 驻留 = Sync 入站 → 本口 Sync 发出</span></h2>
+    <h2>两路驻留时间 / 修正值核对 <span class="tag">GET /api/residence · 驻留 = Sync 入站 → 本口实发; 单步口修正=两帧原修正之和+驻留</span></h2>
     <div class="table-scroll">
       <table>
         <thead><tr>
-          <th>配对键</th><th>顺序</th><th>配对状态</th><th>出口</th>
-          <th>驻留 ms</th><th>原修正 ns</th><th>补入驻留 ns</th><th>新修正 ns</th><th>Follow 发出</th><th>备注</th>
+          <th>配对键</th><th>顺序</th><th>配对状态</th><th>出口/模式</th>
+          <th>驻留 ms</th><th>原修正 ns</th><th>补入驻留 ns</th><th>新修正 ns</th><th>发出</th><th>备注</th>
         </tr></thead>
         <tbody id="residenceBody"><tr><td colspan="10" class="mut">暂无数据, 先在上方发起一次演练</td></tr></tbody>
       </table>
@@ -262,12 +262,16 @@ async function loadPaths() {
     <div class="path-card ${p.held ? 'held' : ''}">
       <div class="path-head">
         <div class="path-name">${esc(p.label)} <span class="mono mut" style="font-size:12px">${p.path_id} → ${p.target_host}:${p.target_port} (观测口 ${p.sink_port})</span></div>
-        ${p.held ? '<span class="badge b-held">已暂缓</span>' : '<span class="badge b-paired">转发中</span>'}
+        <div class="row" style="gap:6px">
+          <span class="badge ${p.mode === 'one-step' ? 'b-run' : 'b-paired'}">${p.mode === 'one-step' ? '单步 one-step' : '双步 two-step'}</span>
+          ${p.held ? '<span class="badge b-held">已暂缓</span>' : '<span class="badge b-paired">转发中</span>'}
+        </div>
       </div>
       <div class="kv">
         <span class="k">状态</span><span>${p.held ? '<span class="warn-text">出口闸门关闭, 报文在队列积压</span>' : '<span class="ok-text">正常 drain</span>'} · 人为延迟 <b>${p.delay_ms} ms</b></span>
         <span class="k">队列深度</span><span class="mono">${p.queue_depth}</span>
-        <span class="k">已发出</span><span class="mono">Sync ${p.sync_sent} / Follow ${p.follow_sent} · 错误 ${p.egress_errors}</span>
+        <span class="k">已发出</span><span class="mono">双步 Sync ${p.sync_sent} / Follow ${p.follow_sent}${p.mode === 'one-step' ? ` · 单步Sync ${p.one_step_sent}` : ''} · 错误 ${p.egress_errors}</span>
+        ${p.mode === 'one-step' ? `<span class="k">单步跳过</span><span class="mono bad-text">缺帧超时 ${p.skipped_timeout} · 发起时间倒退 ${p.skipped_origin} · 修正溢出 ${p.skipped_overflow}</span>` : ''}
         <span class="k">最近驻留</span><span class="mono">${p.last_residence_ms == null ? '—' : p.last_residence_ms + ' ms (' + p.last_residence_ns + ' ns)'}</span>
       </div>
       <div class="row">
@@ -275,6 +279,7 @@ async function loadPaths() {
         <input id="delay-${p.path_id}" type="number" min="0" max="60000" step="1" value="${p.delay_ms}" style="width:110px" placeholder="延迟ms">
         <button class="ghost sm" onclick="setDelay('${p.path_id}')">设置单口延迟</button>
       </div>
+      ${p.mode === 'one-step' ? '<div class="note">单步口: 配对等齐后只发一帧 Sync——清双步标志、发起时间取自 Follow_Up、修正合计两帧原值再加本口驻留; 同域同源端口发起时间按实发顺序不倒退。</div>' : ''}
     </div>`).join('');
 }
 
@@ -287,12 +292,15 @@ async function loadResidence() {
       <td class="mono wrap">${esc(x.key)}</td>
       <td>${x.order ? (x.order === 'follow-first' ? '<span class="warn-text">Follow先</span>' : 'Sync先') : '—'}</td>
       <td>${badge(x.status)}${x.missing ? ` <span class="bad-text">缺${x.missing}</span>` : ''}</td>
-      <td class="mono">${x.path_id}</td>
+      <td class="mono">${x.path_id}<br><span class="mut">${x.mode === 'one-step' ? '单步' : '双步'}</span></td>
       <td class="mono ${x.residence_ms != null && x.residence_ms > 5 ? 'warn-text' : ''}">${x.residence_ms == null ? '—' : x.residence_ms}</td>
       <td class="mono">${fmtNs(x.correction_before_ns)}</td>
       <td class="mono">${x.residence_added_ns == null ? '—' : x.residence_added_ns}</td>
       <td class="mono ok-text">${fmtNs(x.correction_after_ns)}</td>
-      <td>${x.follow_forwarded ? '<span class="ok-text">是</span>' : '否'}</td>
+      <td>${x.mode === 'one-step'
+          ? (x.skipped ? `<span class="bad-text">已跳过(${esc(x.skip_reason || '')})</span>`
+                       : (x.one_step_sent ? '<span class="ok-text">单步Sync</span>' : '—'))
+          : (x.follow_forwarded ? '<span class="ok-text">Sync+Follow</span>' : '否')}</td>
       <td class="wrap mut">${esc(x.note || '')}</td>
     </tr>`).join('');
 }
@@ -324,7 +332,8 @@ async function loadStats() {
   $('statsKv').innerHTML = `
     <span class="k">入站</span><span class="mono">Sync ${s.ingress_sync} · Follow ${s.ingress_follow_up} · 解析错误 ${s.parse_errors}</span>
     <span class="k">配对</span><span class="mono ok-text">成功 ${s.paired}</span> · <span class="mono bad-text">超时 ${s.timeout}</span>
-    <span class="k">出口</span><span class="mono">Sync ${s.egress_sync} · Follow ${s.egress_follow_up} · 错误 ${s.egress_errors}</span>
+    <span class="k">出口</span><span class="mono">双步 Sync ${s.egress_sync} · Follow ${s.egress_follow_up} · 单步Sync ${s.egress_one_step_sync || 0} · 错误 ${s.egress_errors}</span>
+    <span class="k">单步跳过</span><span class="mono bad-text">缺帧超时 ${s.one_step_skipped_timeout || 0} · 发起时间倒退 ${s.one_step_skipped_origin || 0} · 修正溢出 ${s.one_step_skipped_overflow || 0}</span>
     <span class="k">下游实收</span><span class="mono">${s.captured} 帧</span>`;
 }
 

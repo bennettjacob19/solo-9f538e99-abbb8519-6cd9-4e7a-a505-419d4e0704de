@@ -29,6 +29,7 @@ class BurstRequest(BaseModel):
     source_clock_id: str = Field("020000fffe000001", description="GM 的 8 字节 ClockIdentity, 16 位十六进制")
     source_port: int = Field(1, ge=1, le=65535)
     correction_ns: float = Field(0.0, description="Follow_Up 携带的原始修正值(ns), 演练上游级联修正")
+    sync_correction_ns: float = Field(0.0, description="Sync 携带的原始修正值(ns); 单步口会把它与 Follow_Up 原修正合计")
     origin_seconds: Optional[int] = Field(None, ge=0)
     origin_nanos: int = Field(0, ge=0, le=999_999_999)
     burst_gap_ms: float = Field(150.0, ge=0, le=10000)
@@ -51,6 +52,7 @@ class ReorderRequest(BaseModel):
     source_clock_id: str = "020000fffe000001"
     source_port: int = 1
     correction_ns: float = 0.0
+    sync_correction_ns: float = 0.0
 
 
 class PathControlRequest(BaseModel):
@@ -89,16 +91,19 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             await engine.stop()
 
     app = FastAPI(
-        title="PTPv2 双步透明时钟演练台",
+        title="PTPv2 透明时钟演练台(单步/双步双出口)",
         description=(
-            "两路软件交换机(PTP TC)驻留时间核对演练。\n\n"
+            "两路软件交换机(PTP TC)驻留时间核对演练, 一路出口为只认单步 Sync 的接收器。\n\n"
             "- 真实本地 UDP 收发 Sync / Follow_Up(PTPv2 线格式, 34B 头 + 10B 时间戳)\n"
             "- 按 **时钟域 + 源端口标识 + 序号** 配对; Follow_Up 可先到; 超时记录缺失\n"
-            "- 每路出口先 Sync 后 Follow_Up; 本路 Sync 入站→发出的驻留加到 Follow_Up 原修正值\n"
+            "- **双步口**: 先 Sync 后 Follow_Up, 本路驻留加到 Follow_Up 原修正值\n"
+            "- **单步口**: 等齐配对后只发一帧 Sync——清双步标志、发起时间取自 Follow_Up, "
+            "修正值按定点合计两帧原修正再加本口驻留; 同域同源端口发起时间按实发顺序不得倒退, "
+            "倒退或缺帧超时即跳过并记因\n"
             "- 用 `/api/drill/reorder` 调换入包顺序, 用 `/api/paths/{id}/hold` 暂缓一路出口\n"
             "- 用 `/api/pairs`、`/api/residence`、`/api/paths/{id}/captured` 查看两路实收与修正值"
         ),
-        version="1.0.0",
+        version="1.1.0",
         lifespan=lifespan,
     )
     app.state.engine = engine
@@ -279,6 +284,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                 source_clock_id=body.source_clock_id,
                 source_port=body.source_port,
                 correction_ns=body.correction_ns,
+                sync_correction_ns=body.sync_correction_ns,
                 origin_seconds=body.origin_seconds,
                 origin_nanos=body.origin_nanos,
                 burst_gap_ms=body.burst_gap_ms,
@@ -286,7 +292,8 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(400, str(exc))
         return {"ok": True, "injected": results,
-                "hint": "报文已通过本地 UDP 发往入站口; 用 GET /api/pairs 与 /api/residence 查看结果"}
+                "hint": "报文已通过本地 UDP 发往入站口; 单步口(A)等齐后只发一帧 Sync, 双步口(B)发 Sync+Follow_Up; "
+                        "用 GET /api/pairs 与 /api/residence 查看结果"}
 
     @app.post("/api/drill/reorder", tags=["演练注入(经UDP)"])
     async def drill_reorder(body: ReorderRequest) -> dict[str, Any]:
@@ -300,9 +307,11 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             source_clock_id=body.source_clock_id,
             source_port=body.source_port,
             correction_ns=body.correction_ns,
+            sync_correction_ns=body.sync_correction_ns,
         )
         return {"ok": True, "reordered": True, "injected": results,
-                "hint": "入站顺序已调换为 Follow_Up -> Sync; 引擎应缓存 Follow 并在 Sync 到达后配对"}
+                "hint": "入站顺序已调换为 Follow_Up -> Sync; 引擎应缓存 Follow 并在 Sync 到达后配对; "
+                        "后到而先配齐的报文对可在单步口先发出"}
 
     @app.post("/api/drill/sync-only", tags=["演练注入(经UDP)"])
     async def drill_sync_only(body: SingleFrameRequest) -> dict[str, Any]:

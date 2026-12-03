@@ -294,6 +294,48 @@ def patch_correction(raw_frame: bytes, correction_raw: int) -> bytes:
     return bytes(frame)
 
 
+def patch_flags(raw_frame: bytes, flags: int) -> bytes:
+    """返回把 flagField(偏移 6, 2 字节大端)改写后的新帧(其余字节不动)。"""
+    frame = bytearray(raw_frame)
+    if len(frame) < 8:
+        raise PtpError("frame too short to patch flagField")
+    struct.pack_into("!H", frame, 6, int(flags) & 0xFFFF)
+    return bytes(frame)
+
+
+def patch_origin_timestamp(raw_frame: bytes, seconds: int, nanos: int) -> bytes:
+    """返回把 originTimestamp(偏移 34, 6 字节秒 + 4 字节纳秒)改写后的新帧。"""
+    frame = bytearray(raw_frame)
+    if len(frame) < SYNC_LEN:
+        raise PtpError("frame too short to patch originTimestamp")
+    if not (0 <= nanos < 1_000_000_000):
+        raise PtpError(f"nanoseconds out of range: {nanos}")
+    if seconds < 0 or seconds >= 1 << 48:
+        raise PtpError(f"seconds out of 48-bit range: {seconds}")
+    frame[34:44] = _pack_timestamp(seconds, nanos)
+    return bytes(frame)
+
+
+def build_one_step_sync(
+    sync_frame: bytes,
+    follow_msg: "PtpMessage",
+    correction_raw: int,
+) -> bytes:
+    """以入站 Sync 帧为底稿合成一帧单步 Sync(44 字节, 线格式就地改写)。
+
+    * 清除入站 Sync flagField 中的 twoStepFlag(bit1), 其余标志位保留;
+    * originTimestamp 取自配对 Follow_Up 的 preciseOriginTimestamp;
+    * correctionField 改写为给定定点修正值(已含两帧原修正之和与本口驻留);
+    * 域 / ClockIdentity / sourcePort / sequenceId / controlField 等其余字节原样保留。
+    """
+    if follow_msg.origin_seconds is None or follow_msg.origin_nanos is None:
+        raise PtpError("Follow_Up 缺少 preciseOriginTimestamp, 无法合成单步 Sync")
+    sync_msg = parse_message(sync_frame)
+    frame = patch_flags(sync_frame, sync_msg.flags & ~FLAG_TWO_STEP)
+    frame = patch_origin_timestamp(frame, follow_msg.origin_seconds, follow_msg.origin_nanos)
+    return patch_correction(frame, correction_raw)
+
+
 def clock_id_from_hex(text: str) -> bytes:
     text = text.strip().replace(":", "").replace("-", "")
     if len(text) != 16:

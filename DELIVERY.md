@@ -1,8 +1,9 @@
-# 交付报告：PTPv2 双步透明时钟演练台（两路驻留时间核对）
+# 交付报告：PTPv2 透明时钟演练台（单步/双步双出口 · 两路驻留时间核对）
 
-- 日期：2026-12-02
-- 工作目录：`/workspace`（git 分支 `main`，初始提交 `8510c33` 为空树提交，本次全部为新增文件，未改动任何既有文件）
-- 结论：**功能已做成并全部实测通过**——16 个自动化测试通过；端到端场景核验 **35/35 断言通过（连续 3 轮）**；Compose 编排通过 `docker compose config` 校验。本沙箱无 Docker daemon，容器实际启动需在目标环境执行（见第 5 节"环境限制与待补项"）。
+- 日期：2026-12-03
+- 工作目录：`/workspace`（git 分支 `main`）
+- 本次任务：**给只认单步 Sync 的接收器留一个出口**——Docker Compose 中 A 口设为单步（one-step）、B 口保持双步（two-step），并完成新旧报文交错与缺帧超时试跑
+- 结论：**功能已做成并全部实测通过**——单元/引擎测试 **28/28**；端到端场景核验 **46/46 断言通过（连续 3 轮）**；另用独立外部 UDP 采集器交叉验证两口实收；Compose YAML 解析校验通过。本沙箱无 Docker daemon，容器实跑需在目标环境执行（见第 6 节）
 
 ---
 
@@ -10,121 +11,138 @@
 
 | 要求 | 兑现 |
 | --- | --- |
-| 用 FastAPI 做 PTPv2 双步透明时钟演练 | `app/api.py`（FastAPI + lifespan）、`app/engine.py`（TC 引擎）、`app/ptp.py`（PTPv2 线格式） |
-| 经本地 UDP 收发 Sync 和 Follow_Up | 入站 `0.0.0.0:3190/udp`；每路出口真实 UDP `sendto` 到下游观测口 `3301/3302`；注入器与独立客户端均走真实 UDP 栈（含跨进程 `scripts/ptp_drill.py`） |
-| 按时钟域、源端口标识、序号配对 | `PairKey(domainNumber, ClockIdentity 8B, sourcePortNumber, sequenceId)`，见 `app/ptp.py` |
-| Follow_Up 可以先到 | Follow 先到时缓存原始帧、状态 `awaiting-sync`，Sync 到达即配对，记录 `order=follow-first`；已实测 |
-| 配对超时就记录缺失 | 每对一个看门狗（默认 2s，可调 0.1–60s）；超时写 `status=timeout`、`missing=follow/sync`、事件流与 `data/events.jsonl`；已实测两个方向 |
-| 每个出口先发 Sync 再发 Follow_Up | 每路独立 FIFO `asyncio.Queue` + 单 worker，Sync 入队先于 Follow；下游实收顺序断言为 `[Sync, Follow_Up]` |
-| Sync 从入站到本口发出的时长加到 Follow_Up 原修正值 | 入站回调打 `perf_counter_ns`，Sync `sendto` 前再打戳，`residence=t_out-t_in`；Follow 发送前 `correctionRaw += residence_ns*65536`（IEEE 1588 64 位定点、低 16 位小数 ns），并改写报文偏移 8；下游实测修正值与核算一致 |
-| 从 /docs 调换入包顺序 | `POST /api/drill/reorder`（先发 Follow_Up 后发 Sync）；另有通用 `/api/drill/burst` 的 `order` 参数、`/api/drill/send-hex` |
-| 暂缓一路出口 | `POST /api/paths/path-a|path-b/hold`、`/resume`、`/control`；每路独立闸门，hold 只阻塞本路 worker |
-| 查看两路实收报文和修正值 | `GET /api/paths/{path}/captured`（实际收包解析，含 HEX/时间戳/correction）、`GET /api/residence`（配对×路径扁表）、`GET /api/pairs`、`GET /api/pair`、中文仪表盘 `/` |
-| 一路暂缓时另一路照常转发 | S3 实测：B 暂缓期间 A 收齐 Sync+Follow、驻留 0.36ms；B 零实收且记录显示 Sync 未出口；恢复后 B 补出 |
-| 用 Docker Compose 启动 | `Dockerfile`（python:3.11-slim）+ `docker-compose.yml`（`ptp-tc` 主服务，`drill`/`test` 两个 profile）；`docker-compose config` 校验通过 |
-| 交付前核对改动、试跑单口延迟/乱序/配对超时、写明功能/实测/待补 | 见第 3、4、6 节；核验脚本 `scripts/run_scenarios.py` 可复跑，报告在 `data/verify-report-*.json` |
+| Compose 中一路单步、另一路照常双步 | `docker-compose.yml` 增 `PATH_A_MODE=one-step` / `PATH_B_MODE=two-step`；模式经 `app/config.py` 的 `PathConfig.mode` 读取，也可用环境变量切回双步 |
+| 单步口对配对期限内收齐的 Sync+Follow_Up 只发一份 Sync | A 口配对等齐后只入一个 `one-step-sync` 合成任务，worker 只 `sendto` 一帧 44B Sync；实测 A 口实收恒为 `['Sync']`，无 Follow_Up |
+| 清除双步标志，保留域、源端口标识、序号 | `ptp.build_one_step_sync` 清 flagField bit1（twoStepFlag），其余字节以入站 Sync 为底稿保留；实测实收 `flags=0x0000`，domain/ClockIdentity/sourcePort/sequenceId 与入站一致 |
+| 发起时间取自 Follow_Up | originTimestamp（偏移 34 的 48 位秒+32 位纳秒）改写为 Follow_Up 的 preciseOriginTimestamp；实测与注入值精确相等 |
+| 修正值按定点格式合计两帧原修正，再加本口驻留 | `new_raw = sync.correction_raw + follow.correction_raw + residence_ns*2^16`（有符号 64 位、低 16 位小数 ns）；raw 级精确断言通过，下游实收 correction 与核算一致 |
+| 驻留 = Sync 从入站到本口实发 | 与双步口同口径：入站回调 `perf_counter_ns` → 实发前再打戳；单口延迟/暂缓同样如实计入单步口驻留 |
+| 同域同源端口单步 Sync 发起时间按实发顺序不得倒退 | 每路维护 `(domain, clockId, port) → 最近实发 origin(ns)`；实发前比较，倒退即跳过并记 `origin-regression`；等值允许（后配齐的对可先发） |
+| 后到的完整报文对可以先发 | 单步任务在**配对完成时**才入 FIFO，先配齐者先入队先出队；S6-3 实测 seq2611 先于挂起的 seq2610 发出 |
+| 到期仍缺帧，或发起时间已落后，跳过并记明原因 | 看门狗超时对单步口写 `skipped/skip_reason=timeout-missing`（缺 Follow 或缺 Sync 两个方向均覆盖）；倒退写 `origin-regression`；另对修正溢出预留 `correction-overflow`；事件 `one-step-skip` + JSONL 审计 |
+| 单步口等齐时，双步口照常转发 | 两路独立队列/worker；双步口 Sync 先到即排先发，不受单步口等待影响；S3 实测暂缓一路时另一路照常 |
+| 从 /docs 注入双步报文并核对两口 UDP 实收 | `/api/drill/burst`（新增 `sync_correction_ns`）、`/reorder`、`/send-hex` 全部经真实 UDP 入站；两口内置 sink 实收留档，另用独立 socket 采集器（4401/4402）交叉验证 |
+| 试跑新旧报文交错和缺帧超时 | E2E 新增 S6（交错/后配齐先发/倒退跳过）与改造 S4（两个方向缺帧超时）；连续 3 轮 46/46 |
+| 写清实现、实测、待补 | 本文件 + README 架构图/操作路径已同步 |
 
-## 2. 做成的功能清单
+## 2. 实现内容
 
-1. **PTPv2 最小线协议栈**：构造/解析 44 字节 Sync（type `0x0`，control `0x00`）与 Follow_Up（type `0x8`，control `0x03`），含 34 字节头（domain、flags twoStep、correctionField 有符号定点、sourcePortIdentity、sequenceId）与 48 位秒+32 位纳秒时间戳；correction 定点编解码与帧内修正改写；非法帧计数并记事件。
-2. **双路透明时钟转发引擎**：两路（`path-a`/`path-b`，标签可经环境变量改）各自拥有 UDP 出口、FIFO 队列、worker、暂缓闸门、人为延迟、计数与最近驻留；单路异常隔离。
-3. **配对与超时状态机**：`pending → awaiting-follow/awaiting-sync → paired`，或 `→ timeout(missing=…)`；支持乱序（Follow 先到）缓存；超时策略 `drop`（默认，孤儿 Follow 丢弃并标注）或 `forward-raw`（原样转发）。
-4. **驻留核算与修正注入**：按路测量 Sync 入站→发出驻留（单调钟 ns），把该路驻留精确加到 Follow_Up 原 correction；API 同时给出原修正、补入 ns、新修正、下游实收 correction 三方对账。
-5. **内置双下游观测口**：引擎在同进程绑定 `0.0.0.0:3301/3302` 两个真实 UDP sink，出口报文经 UDP 回环到达后解析留档（环形缓存每路 1000 帧），因此"两路实收报文"是真实 socket 收包而非发送侧自记。
-6. **FastAPI 控制/观测面（19 个路径，全部在 /docs 可见可试）**：
-   - 系统：`GET /healthz`、`GET /api/stats`、`GET /api/events`、`POST /api/reset`
-   - 配置：`GET/PUT /api/config`（配对超时、超时动作）
-   - 路径：`GET /api/paths`、`POST /api/paths/{id}/hold|resume|delay|control`、`GET /api/paths/{id}/captured`
-   - 配对/驻留：`GET /api/pairs`、`GET /api/pair`、`GET /api/residence`
-   - 注入：`POST /api/drill/burst|reorder|sync-only|follow-only|send-hex`（均经本地 UDP 打入入站口）
-7. **零依赖中文仪表盘** `/`：场景按钮（正常/乱序/仅 Sync/仅 Follow）、两路卡片（暂缓/恢复/单口延迟）、驻留对账表、两路实收表、事件流、1–5s 自动刷新。
-8. **可复跑的演练与核验工具**：
-   - `scripts/ptp_drill.py`：纯标准库独立 UDP GM 客户端（支持顺序/单帧/多对/序号/原修正）；
-   - `scripts/collector.py`：独立下游采集器（可在容器外或另一主机抓 3301/3302）；
-   - `scripts/run_scenarios.py`：35 项断言的端到端核验，输出人类可读表 + JSON 报告，失败退出码 1；
-   - `tests/`：16 个 unittest（编解码 8 + 引擎真实 UDP 环回 8），可在容器 `test` profile 或本地直接跑。
-9. **容器化与审计**：Dockerfile 健康检查；Compose 映射 8000/tcp 与 3190、3301、3302/udp，挂载 `./data`；关键生命周期事件追加 `data/events.jsonl`（实测 163+ 行）。
+### 2.1 线协议（`app/ptp.py`）
 
-## 3. 交付前核对：改动与质量检查
+- 新增 `patch_flags(frame, flags)`：改写偏移 6 的 2 字节 flagField；
+- 新增 `patch_origin_timestamp(frame, seconds, nanos)`：改写偏移 34 的 10 字节时间戳（带 48 位秒/纳秒范围校验）；
+- 新增 `build_one_step_sync(sync_frame, follow_msg, correction_raw)`：以入站 Sync 为底稿，清 twoStepFlag、把 origin 换成 Follow_Up 的 preciseOriginTimestamp、写回合计后的 correctionField，其余字节（域/ClockIdentity/端口/序号/controlField 等）原样保留。
 
-- `git status`：初始提交 `8510c33` 不含任何跟踪文件（空树），工作区原有内容只有 `.git`；本次新增：
-  - 应用：`app/`（`__init__.py`、`__main__.py`、`config.py`、`ptp.py`、`store.py`、`engine.py`、`api.py`、`static/index.html`，约 2300 行含页面）
-  - 脚本：`scripts/ptp_drill.py`、`scripts/collector.py`、`scripts/run_scenarios.py`
-  - 测试：`tests/test_ptp_codec.py`、`tests/test_engine.py`
-  - 部署：`Dockerfile`、`docker-compose.yml`、`requirements.txt`、`.dockerignore`、`.gitignore`
-  - 文档：`README.md`、本文件 `DELIVERY.md`
-  - 运行产物（gitignore：`data/*.json`、`data/*.jsonl`、`*.log`、`__pycache__/`）：`data/verify-report*.json`、`data/events.jsonl`
-- 静态/导入检查：`python -m compileall app scripts tests` 通过；`import app.api` 通过（FastAPI 0.165 / Pydantic 2.14，与 `requirements.txt` 的 `fastapi>=0.115,<1.0` 兼容）。
-- 自动化测试：`python -m unittest discover -s tests` → **Ran 16 tests … OK**（开发中连跑多轮，最终代码上再跑仍 16/16）。
-- 编排校验：用 Docker Compose v2.29.7 独立二进制执行 `docker-compose config --quiet` → **COMPOSE_CONFIG_VALID**；YAML 解析三个服务（`ptp-tc`、`drill[profile drill]`、`test[profile test]`）正常。
-- HTTP 冒烟：`GET /docs` 200（Swagger）、`GET /` 200（仪表盘 18.9KB）、`GET /openapi.json` 200 且列出 19 个路径；服务日志无异常回调。
+### 2.2 配置与编排
 
-## 4. 实测结果
+- `PathConfig` 增 `mode`（`one-step` / `two-step`，默认 `two-step` 保证旧用法不变），`Settings.load` 读 `PATH_A_MODE/PATH_B_MODE`，容错 `onestep/twostep/single-step` 等写法；
+- `docker-compose.yml`：A=one-step（标签注明"单步接收器"）、B=two-step，注释写明语义；端口映射不变（3190 入站，3301/3302 观测）。
 
-### 4.1 单元/引擎测试（真实 asyncio UDP 环回，端口内核分配）
+### 2.3 引擎（`app/engine.py`）
+
+- `OutItem` 增 `one-step-sync` 类型，携带 Sync/Follow 原始帧、两帧 correction raw、Follow 发起时间、单调性分组键；
+- 入站配对分流：
+  - Sync 先到 → 双步口立即排 Sync（沿用旧行为），**单步口不排任何帧**；Follow 到齐配对后，双步口补 Follow、单步口排合成任务；
+  - Follow 先到 → 缓存；Sync 到齐配对后两路分别排任务（单步口一个合成任务，双步口 Sync+Follow）；
+- 单步 worker（`_process_one_step`）：①配对状态复核（异常/超时则 skip）→ ②同 `(domain, 源端口标识)` 发起时间单调性检查 → ③实发前打戳算驻留 → ④定点合计两帧原修正+驻留（含 64 位溢出 skip）→ ⑤合成并实发唯一一帧 Sync，更新该组最近发起时间；
+- 跳过三因：`timeout-missing`（看门狗，两个缺帧方向）、`origin-regression`（实发前）、`correction-overflow`（防御），均写 `PathPairResult.skipped/skip_reason/note`、事件 `one-step-skip` 与计数；
+- 监控计数：`egress_one_step_sync`、`one_step_skipped_timeout/origin/overflow`，路径状态含 `mode/one_step_sent/skipped_*`；
+- 修复一个**既有配置缺陷**：当外置 `target_port` 与临时 sink 端口（`SINK_*_PORT=0`）同时使用时，出口目标曾被 sink 临时端口覆盖，导致发不到外部采集器；现在仅在未显式配置 target 时才回落到内置 sink；
+- 收敛一个**既有边界行为**：配对看门狗超时后迟到的另一半帧原本会重新配对（造成"既跳过又发出"与双步口乱序）；现在超时后的迟到帧一律记 `late-frame-ignored` 并忽略，超时结论不再被翻案。
+
+### 2.4 存储/API/仪表盘
+
+- `store.PathPairResult` 增 `mode/one_step_sent/skipped/skip_reason/origin_after_ns/sync_correction_before_raw`；`PairRecord` 保留 `sync_msg`；`reset` 清单调性基线；
+- `BurstRequest/ReorderRequest` 增 `sync_correction_ns`（可给入站 Sync 设原修正，用于验证两帧合计）；OpenAPI 版本 1.1.0，路径数仍 19；
+- 仪表盘路径卡片显示模式徽标、单步发出/三类跳过计数与单步语义说明；驻留表加"出口/模式"列与跳过状态；全局统计加单步指标。
+
+### 2.5 测试与核验
+
+- 编解码测试 +3（flag 改写、origin 改写、单步 Sync 合成契约），引擎测试 +9（单帧合成/乱序/两个超时方向/倒退跳过/后配齐先发/延迟计入驻留/reset 清基线/超时后迟到帧忽略），共 **28 个 unittest**；
+- `scripts/run_scenarios.py` 全面模式感知：S1–S5 按单步/双步分别断言，新增 **S6 单步专项**（线格式字段、倒退跳过、send-hex 手工交错与后配齐先发），共 **46 项 E2E 断言**。
+
+## 3. 实测结果
+
+### 3.1 单元/引擎测试（真实 asyncio UDP 环回，端口内核分配）
 
 ```
 python -m unittest discover -s tests
-Ran 16 tests in 2.3s
-OK
+Ran 28 tests in 5.7s — OK
 ```
 
-覆盖：44B 帧布局/字段偏移、时间戳往返、correction 定点（含负值）、驻留累加改帧、配对键相等性、垃圾帧拒绝；引擎侧：sync-first 修正链精确相等、follow-first 乱序配对与出口顺序、仅 Sync 超时缺 Follow、仅 Follow 超时丢孤儿、hold B 时 A 照常且 B 驻留含暂缓时长（断言 ≥250ms）、A 路 80ms 延迟被驻留捕获且两路差值 >50ms、测试侧独立 socket 外部 UDP 入站、reset 清空后可继续服务。
+含：单步口只发一帧 Sync 且 raw 级修正等式 `after_raw = sync_raw + follow_raw + residence*65536`、
+twoStepFlag 清除、Follow 先到仍能合成、缺 Follow/缺 Sync 两个超时方向均 `timeout-missing` 零实收、
+发起时间倒退 `origin-regression` 后前进帧恢复发送、后配齐对先发且等值不误判、60ms 延迟计入单步驻留、
+reset 清单调基线、看门狗超时后迟到帧被 `late-frame-ignored` 忽略（不重新配对、不产生乱序）。
 
-### 4.2 端到端场景核验（对运行中的 uvicorn + 真实 UDP）
+### 3.2 端到端核验（uvicorn + 真实 UDP，A=one-step/B=two-step）
 
 命令：`python scripts/run_scenarios.py --base-url http://127.0.0.1:8000 --udp-host 127.0.0.1 --udp-port 3190`
-结果：**35/35 断言通过，退出码 0**；同一脚本连续跑 3 轮（含 lifespan 重构后的最终代码轮）全部 35/35。下表为**最终代码轮**实测（报告：`data/verify-report-final.json`）：
+结果：**46/46 通过，退出码 0，连续 3 轮全绿**（报告 `data/verify-report-onestep-{run1,run2,final}.json`）。最终轮关键数据：
 
-| 场景 | 序号 | 实测关键数据 | 核对结论 |
-| --- | --- | --- | --- |
-| S1 单口延迟（A 设 120ms，原修正 2500ns） | 2101 | **A 驻留 120.543588 ms** → 新修正 **120,546,088 ns**（=2500+120,543,588），下游实收 Follow correction=120,546,088 ns；**B 驻留 0.165178 ms** → 新修正 167,678 ns，下游一致 | A 精确覆盖人为延迟；B 基线亚毫秒；修正链三方一致 |
-| S2 乱序（`/api/drill/reorder`，Follow 先到 gap 60ms） | 2202 | 配对 `order=follow-first`，事件含 `follow-buffered`；两路出口实收顺序均为 `[Sync, Follow_Up]`；A 补驻留 753,880 ns（0.754ms）、B 1,061,257 ns（1.061ms），与下游实收一致 | 乱序可配对、顺序不乱、修正照补 |
-| S3 暂缓一路（hold B 约 0.83s） | 2303 | 暂缓期间 A 收齐两帧、驻留 0.359479ms；**B 零实收**且记录 `sync_egress_wall=null`；恢复后 B 按序补出，**B 驻留 834.005011 ms** → 修正 834,005,011 ns；A 修正 359,479 ns 不受影响 | 一路暂缓另一路照常；暂缓时长如实计入 B 驻留 |
-| S4 配对超时（超时设 0.6s） | 2404/2405 | 仅 Sync → `timeout/missing=follow`，两路各实收 1 帧 Sync、无 Follow；仅 Follow → `timeout/missing=sync`，两路零实收、`follow_forwarded=false`，备注"缓存丢弃" | 缺失均记录；Sync 始终先转发；孤儿 Follow 默认不误导修正 |
-| S5 外部 UDP 客户端（`scripts/ptp_drill.py` 子进程 → :3190） | 2506 | 客户端退出码 0；配对成功；两路均收到转发；A 驻留 259,744 ns（0.260ms）、B 385,111 ns（0.385ms），修正链一致 | 非 API 注入的真实外部 UDP 路径打通 |
+| 场景 | 实测关键数据 | 核对结论 |
+| --- | --- | --- |
+| 部署形态 | `path-a=one-step, path-b=two-step` | Compose 模式生效 |
+| S1 单口延迟（单步口 +120ms，Sync 原 100ns / Follow 原 2500ns） | 单步口驻留 **140.534 ms**，实收 1 帧 Sync 修正 = 2600 + 140,534,415 ns；双步口驻留 0.211 ms，Follow 修正 = 2500 + 210,502 ns | 两帧合计与单口延迟均正确，两口互不影响 |
+| S2 乱序（Follow 先到 gap 60ms） | 配对 `follow-first`；单步口 1 帧 Sync、双步口严格 Sync→Follow | 乱序可配对、单步合成不受入站顺序影响 |
+| S3 暂缓双步口约 0.83s | 暂缓期间单步口照常收 1 帧 Sync（驻留 21.2ms）；双步口零实收；恢复后双步口驻留 **834.75 ms** 补出 | 一路暂缓另一路照常；单步口不被拖累 |
+| S4 缺帧超时（0.6s） | Sync-only：单步口 `timeout-missing` 零实收、双步口先发 1 帧 Sync；Follow-only：单步口 `timeout-missing`、双步口 drop 孤儿 Follow；事件流 2 条 `one-step-skip` | 两个缺帧方向都跳过并记因，双步旧行为保留 |
+| S5 外部 UDP 客户端 | `ptp_drill.py` 退出码 0；单步口 1 帧 Sync、双步口 2 帧，修正链一致 | 非 API 注入路径打通 |
+| S6-1 单步线格式 | 实收 flags=`0x0000`（双步位已清）、44B、type 0x0、origin=Follow 精确值、域/时钟/端口/序号保留、correction=100+2500+驻留 | 单步帧契约逐项满足 |
+| S6-2 发起时间倒退 | 单步口零实收 `origin-regression`；同对双步口 Sync+Follow 正常 | 单调性守卫生效且不牵连另一路 |
+| S6-3 新旧交错/后配齐先发 | seq2610 只发 Sync 挂起；seq2611 完整对先配齐先在单步口发出；补齐 2610 后按实发顺序后发，等值 origin 不误判 | "后到的完整报文对可以先发"兑现 |
 
-三轮 S1 的 A 驻留分别为 120.803 / 120.442 / 120.544 ms（设定 120ms），S3 的 B 驻留为 834.152 / 834.498 / 834.005 ms（暂缓窗口约 0.83s），重复性良好；基线转发驻留（无人工控制）在 0.16–1.2ms 量级，来自 asyncio 调度与 UDP 回环。
+### 3.3 独立外部采集器交叉验证
 
-## 5. Docker Compose 启动方式（在有 Docker 的环境执行）
+引擎以 `SINK_*_PORT=0` + 出口指向外部独立 socket（4401/4402）启动（脚本 `/tmp/external_check4.py`，非引擎内置 sink）：
+
+- 采集器 A（4401）实收 **1 帧**：`Sync, twoStepFlag=False, origin=1800000400000000000, correction=两帧原值+驻留`；
+- 采集器 B（4402）实收 **2 帧**：`Sync(twoStepFlag=True)` + `Follow_Up(twoStepFlag=True)`。
+
+与内置 sink 留档完全一致，证明是真实 UDP 投递而非发送侧自记。
+
+### 3.4 /docs 手工注入对账示例
+
+`POST /api/drill/burst`（seq7701，Sync 原 11ns、Follow 原 22ns）：A 口实收单帧 Sync 修正 21,632,891ns（=33+驻留 21,632,858），B 口实收 Sync(11ns)+Follow(353,978ns=22+驻留 353,956)；`/api/pair` 中 A `one_step_sent=true, follow_forwarded=false`，B 反之。
+
+## 4. 改动文件清单
+
+| 文件 | 改动 |
+| --- | --- |
+| `app/ptp.py` | +`patch_flags` / +`patch_origin_timestamp` / +`build_one_step_sync` |
+| `app/config.py` | `PathConfig.mode` + `PATH_A_MODE/PATH_B_MODE` 环境变量 |
+| `app/store.py` | `PathPairResult` 单步字段、`PairRecord.sync_msg`、新统计键、reset 清基线 |
+| `app/engine.py` | 模式化入队分流、`_process_one_step` 合成/单调守卫/跳过、外部 target 修复、注入器 `sync_correction_ns` |
+| `app/api.py` | 请求模型加 `sync_correction_ns`、描述与提示更新、版本 1.1.0 |
+| `app/static/index.html` | 模式徽标、单步计数/跳过、驻留表模式列 |
+| `docker-compose.yml` | A=one-step/B=two-step 环境变量与注释 |
+| `tests/test_ptp_codec.py` | +3 测试（11 项） |
+| `tests/test_engine.py` | +`OneStepEngineTests` 9 项（共 17 项引擎测试） |
+| `scripts/run_scenarios.py` | 模式感知改造 + S6 单步专项（35→46 断言） |
+| `README.md` / 本文件 | 文档同步 |
+
+## 5. 复现实验最短路径
 
 ```bash
-cd /workspace
-docker compose up --build          # 然后浏览器开 http://localhost:8000/docs 或 /
-docker compose --profile drill run --rm drill   # 容器内复跑 35 项核验
-docker compose --profile test run --rm test     # 容器内跑 16 个单测
-```
-
-本沙箱环境**没有 docker/podman 可执行文件、没有 root/sudo、也没有 `/var/run/docker.sock`**，因此无法在此实际构建/启动容器。作为替代验证：
-
-- `docker-compose.yml` 已用 Docker Compose v2.29.7 `config` 校验通过；
-- 服务用与 Dockerfile `CMD` 相同的入口（`uvicorn app.api:app --host 0.0.0.0 --port 8000`，镜像内另设 `PYTHONPATH=/app`）在 Python 3.11 虚拟环境 + fastapi 0.165/uvicorn 0.55 实跑，全部场景通过；
-- 引擎只依赖 Python 标准库 asyncio/socket 与 `app.ptp`，`requirements.txt` 仅 fastapi/uvicorn（均有 linux wheel），`python:3.11-slim` 基础镜像与本地运行时同版本。
-
-## 6. 待补项 / 已知限制
-
-1. **容器内实跑待目标环境复验**：本沙箱无 Docker daemon；请在交付环境执行上面的 Compose 命令，并可用 `drill`/`test` profile 一键留证。
-2. **协议范围是演练最小集**：只实现 Sync/Follow_Up（44B）与本场景需要的字段；未实现 Announce、Delay_Req/Delay_Resp、Pdelay 系列、TLV、单播/IPv6、VLAN，也未使用 PTP 标准 UDP 319（事件）/320（通用）分离端口（演练统一 3190，可经 `INGRESS_PORT` 改）。
-3. **时间戳为软件单调钟**：驻留用 `time.perf_counter_ns()` 在 UDP 回调/`sendto` 前后测量，反映应用转发与队列延迟（实测亚毫秒~毫秒级抖动），不是网卡硬件时间戳；与真实软件交换机/硬件 TC 的逐端口驻留分布会有差异。
-4. **默认观测拓扑为同进程回环**：两个下游 sink 与 TC 同容器（`127.0.0.1:3301/3302`），保证自洽演练与"实收"可核对；对接真实交换机或独立采集点时，用 `PATH_A_TARGET_HOST/PORT`、`PATH_B_TARGET_HOST/PORT` 指向对端，外部用 `scripts/collector.py`、tcpdump 或 Wireshark 交叉验证（注意 Compose 已发布 3301/3302 UDP）。
-5. **运行态为内存存储**：配对/实收/事件是环形缓存，服务重启清空；持久化只有 `data/events.jsonl` 追加审计。API 无鉴权且默认绑 `0.0.0.0`，仅限隔离演练网络；如需长期运行可加认证与 SQLite/时序库。
-6. **hold/delay 是应用层模拟**：队列闸门与 `asyncio.sleep` 用于确定性复现"暂缓一路/单口延迟"并让驻留测量如实反映，不等同真实交换机 QoS/端口阻塞；核验阈值（如延迟 ≥100ms、暂缓驻留 ≥700ms）按本机余量设定，慢 CI 上可放宽 `scripts/run_scenarios.py` 内常量。
-7. **可继续增强**：GitHub Actions 跑 unittest + 起服务跑 `run_scenarios.py`；Prometheus 指标（配对超时数、各路驻留直方图）；与 linuxptp/ptp4l 或真实 GM 的互通测试；把仪表盘的手动操作沉淀为一键场景剧本（API 已全部具备）。
-
-## 7. 复现实验的最短路径
-
-```bash
-# 终端 A: 启动服务(有 Docker 用 docker compose up --build; 否则本地)
+# 终端 A
 pip install -r requirements.txt
-python -m uvicorn app.api:app --host 0.0.0.0 --port 8000
-
-# 浏览器: http://localhost:8000/docs
-#   1) POST /api/drill/reorder            -> 看 /api/residence 中 order=follow-first
-#   2) POST /api/paths/path-b/hold        -> POST /api/drill/burst 正常一对
-#      GET /api/paths/path-b/captured     -> 空; GET /api/paths/path-a/captured -> 两帧
-#   3) POST /api/paths/path-b/resume      -> B 路补出, 驻留含暂缓时长
-#   4) PUT /api/config {"pair_timeout_s":0.6} -> POST /api/drill/sync-only
-#      GET /api/pairs?status=timeout      -> missing=follow
-# 终端 B(可选, 自动断言):
-python scripts/run_scenarios.py
+PATH_A_MODE=one-step PATH_B_MODE=two-step python -m uvicorn app.api:app --host 0.0.0.0 --port 8000
+# 浏览器 /docs:
+#  POST /api/drill/burst {"sequence_id":1,"sync_correction_ns":100,"correction_ns":2500}
+#  GET /api/paths/path-a/captured?sequence_id=1   -> 仅 1 帧 Sync, flags 无双步位
+#  GET /api/paths/path-b/captured?sequence_id=1   -> Sync + Follow_Up
+# 连发两对递减 origin_seconds 的 burst             -> 第二对 A 口 origin-regression 跳过
+# 终端 B
+python -m unittest discover -s tests -v           # 27 项
+python scripts/run_scenarios.py                   # 46 项 E2E
 ```
+
+## 6. 环境限制与待补项
+
+1. **容器内实跑待目标环境复验**：本沙箱无 docker/podman 与 daemon；已用 PyYAML 解析校验 compose（三服务、模式变量、UDP 端口映射正确），并用与 Dockerfile 同入口的 uvicorn 在 Python 3.11 + fastapi 0.165/uvicorn 0.55 实跑全部场景。请在交付环境执行 `docker compose up --build` 及 drill/test 两个 profile 留证。
+2. **协议范围仍是演练最小集**：仅 Sync/Follow_Up（44B）；未实现 Announce、Delay_Req/Resp、Pdelay、TLV、单播/IPv6/VLAN；单步合成只改写 flag/origin/correction 三处，transportSpecific 等其余位按入站原值透传。
+3. **单调性基于软件解析的发起时间**：比较发生在 worker 实发前的单事件循环内，无锁；跨进程/多实例部署各自维护基线，不共享。若未来要对接真实 GM 级联，需考虑 GM 重启、秒级回绕（PTP 48 位秒实际不会回绕，但演练注入值可能人为回退）与 leap second 策略。
+4. **时间戳为软件单调钟**：驻留反映应用调度+UDP 回环延迟（亚毫秒~毫秒级抖动，hold/delay 可确定性放大），非网卡硬件时间戳。
+5. **跳过帧不补发**：按需求"跳过这对报文"处理，单步接收器不会收到残帧；双步口行为与旧版一致（Sync-only 仍先发 Sync）。如需对跳过事件做告警外发（SNMP trap/ webhook）可在 `one-step-skip` 事件上扩展。
+6. **运行态内存存储、API 无鉴权、默认绑 0.0.0.0**：仅限隔离演练网络；持久化只有 `data/events.jsonl`。
+7. **可继续增强**：CI 中跑 unittest+E2E；Prometheus 指标（单步跳过率、各路驻留直方图）；与 linuxptp/ptp4l 真实单步从钟互通；把 S6 交错剧本沉淀为仪表盘一键按钮。

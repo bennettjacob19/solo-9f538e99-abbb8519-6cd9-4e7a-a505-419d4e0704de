@@ -31,6 +31,16 @@ class PathConfig:
     target_host: str
     target_port: int
     sink_bind_port: int  # 本进程内下游观测 UDP 收包口; 0 = 内核分配临时端口(测试用)
+    mode: str = "two-step"  # two-step: 照常双步转发; one-step: 配对后只发一帧单步 Sync
+
+
+def _env_mode(name: str, default: str) -> str:
+    mode = _env_str(name, default).lower().replace("_", "-")
+    if mode in ("onestep", "one-step", "single-step"):
+        return "one-step"
+    if mode in ("twostep", "two-step"):
+        return "two-step"
+    return default
 
 
 @dataclass
@@ -55,6 +65,7 @@ class Settings:
             target_host=_env_str("PATH_A_TARGET_HOST", "127.0.0.1"),
             target_port=_env_int("PATH_A_TARGET_PORT", 3301),
             sink_bind_port=_env_int("SINK_A_PORT", 3301),
+            mode=_env_mode("PATH_A_MODE", "one-step"),  # A 口给只认单步 Sync 的接收器
         )
         path_b = PathConfig(
             path_id="path-b",
@@ -62,6 +73,7 @@ class Settings:
             target_host=_env_str("PATH_B_TARGET_HOST", "127.0.0.1"),
             target_port=_env_int("PATH_B_TARGET_PORT", 3302),
             sink_bind_port=_env_int("SINK_B_PORT", 3302),
+            mode=_env_mode("PATH_B_MODE", "two-step"),  # B 口照常双步转发
         )
         action = _env_str("PAIR_TIMEOUT_ACTION", "drop").lower()
         if action not in ("drop", "forward-raw"):
